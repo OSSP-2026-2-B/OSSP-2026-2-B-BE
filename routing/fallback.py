@@ -45,10 +45,11 @@ def find_shelter(
 
     best = None  # (경로 길이, 시설, 경로)
     for sh in shelters:
-        node, snap_m = index.nearest(*to_xy(sh.lat, sh.lng))
+        node, snap_m = index.snap(*to_xy(sh.lat, sh.lng), s)   # 출발·도착과 같이 지상 교차점에
         if snap_m > s.shelter_snap_max_m:
             continue  # 보행 그래프 밖 시설
-        r = find_route(G, src, node, s.alpha_balanced, risk, excluded, speed)
+        # 출발지가 통행 제외 구간 안이면 출구까지 먼저 나간 뒤 시설로 (목적지 경로와 같은 규칙)
+        r = find_route(G, src, node, s.alpha_balanced, risk, excluded, speed, escape=True)
         if r is not None and (best is None or r.distance_m < best[0]):
             best = (r.distance_m, sh, r)
 

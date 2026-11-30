@@ -12,7 +12,7 @@
 import pytest
 
 from app.config import Settings
-from routing.astar import find_route, min_danger_length
+from routing.astar import exit_leg, find_route, min_danger_length
 from routing.cost import risk_grade, route_grade, segment_cost
 from routing.graph import build_graph
 
@@ -167,3 +167,67 @@ def test_min_danger_length_parallel_segments():
     G = build_graph(segments, NODES)
     assert min_danger_length(G, 1, 3, {10: 0.9, 12: 0.9}) == 0
     assert min_danger_length(G, 1, 3, {10: 0.9, 12: 0.9, 16: 0.6}) == 50   # 16번도 위험하면 아래쪽 50m
+
+
+# ---------- 갇힌 출발지에서 나가기 (escape, 팀 논의 13번) ----------
+def test_exit_leg_not_trapped(G):
+    # 1 에 붙은 길 중 12번이 통행 가능하면 나갈 필요 없음
+    leg = exit_leg(G, 1, excluded={10})
+    assert leg.nodes == [1]
+    assert leg.edges == []
+
+
+def test_exit_leg_nearest_exit(G):
+    # 1 의 길(10·12)이 모두 제외 → 제외 구간 안 길로 가장 가까운 출구: 12번으로 50m 인 4 (2 는 100m)
+    leg = exit_leg(G, 1, excluded={10, 12})
+    assert leg.nodes == [1, 4]
+    assert leg.segment_ids == [12]
+    assert leg.length_m == 50
+
+
+def test_exit_leg_walks_to_first_exit(G):
+    # 2(10·11)와 4(12·14)도 모두 막혔으면 더 들어가서 5(150m, 15번이 열림)로. 3(200m)보다 가깝다
+    leg = exit_leg(G, 1, excluded={10, 11, 12, 14})
+    assert leg.nodes == [1, 4, 5]
+    assert leg.segment_ids == [12, 14]
+    # 모든 길이 막혔으면 나갈 곳이 없다
+    assert exit_leg(G, 1, excluded={10, 11, 12, 13, 14, 15}) is None
+
+
+def test_escape_route_from_trapped_start(G):
+    # 출발 교차점의 길이 모두 통제되면 그냥은 경로 없음, escape 면 출구(4)로 나간 뒤 3 까지
+    assert find_route(G, 1, 3, alpha=0, excluded={10, 12}) is None
+    r = find_route(G, 1, 3, alpha=0, excluded={10, 12}, escape=True)
+    assert r.nodes == [1, 4, 5, 6, 3]
+    assert r.segment_ids == [12, 14, 15, 13]
+    assert r.distance_m == 300   # 나가는 길 50m 포함
+    # 갇히지 않았으면 escape 여도 결과가 같다
+    assert find_route(G, 1, 3, alpha=5, escape=True).nodes == find_route(G, 1, 3, alpha=5).nodes
+
+
+def test_escape_route_counts_exit_leg(G):
+    # 나가는 길(12번, 위험도 0.9)도 위험 거리·누적 위험·비용에 들어간다
+    r = find_route(G, 1, 3, alpha=4, risk={12: 0.9}, excluded={10, 12}, escape=True)
+    assert r.danger_length_m == 50
+    assert r.risk_cost == pytest.approx(45)
+    assert r.risky_segment_ids == [12]
+    assert r.cost == pytest.approx(segment_cost(50, 0.9, 4, 1.2) + 250 / 1.2)
+
+
+def test_escape_keeps_blocked_destination(G):
+    # 도착지가 제외 구간 안이면 escape 여도 경로 없음 (→ 임시주거시설 안내)
+    assert find_route(G, 1, 3, alpha=0, excluded={11, 13}, escape=True) is None
+    assert min_danger_length(G, 1, 3, excluded={11, 13}, escape=True) is None
+    # 출발·도착이 같은 교차점이면 나가지 않고 0m
+    r = find_route(G, 1, 1, alpha=0, excluded={10, 12}, escape=True)
+    assert r.nodes == [1]
+    assert r.distance_m == 0
+
+
+def test_min_danger_length_escape(G):
+    # 나가는 길(12번)이 위험이면 세 모드 모두 그 50m 는 피할 수 없다
+    risk = {12: 0.9}
+    assert min_danger_length(G, 1, 3, risk, excluded={10, 12}) is None
+    assert min_danger_length(G, 1, 3, risk, excluded={10, 12}, escape=True) == 50
+    assert min_danger_length(G, 1, 3, {12: 0.9, 15: 0.9}, excluded={10, 12}, escape=True) == 150
+

@@ -46,13 +46,15 @@ def plan_routes(start, end, modes: list[str], ri: RiskInput, s: Settings = setti
     check_pilot_area(start, end, s)
 
     G, index = get_graph()
-    src, _ = index.nearest(*to_xy(start.lat, start.lng))
-    dst, _ = index.nearest(*to_xy(end.lat, end.lng))
+    # 지하 통로 위에서 찍어도 근처 지상 교차점에 붙인다 (팀 논의 13번)
+    src, _ = index.snap(*to_xy(start.lat, start.lng), s)
+    dst, _ = index.snap(*to_xy(end.lat, end.lng), s)
     speed = walk_speed(ri.rain_1h_mm, s)
 
-    # 우회 시간 계산을 위해 최단 경로는 항상 구한다
+    # 우회 시간 계산을 위해 최단 경로는 항상 구한다.
+    # escape: 출발지가 통행 제외 구간 안(예: 출발지 통제)이면 가장 가까운 출구까지 먼저 나간다
     found = {
-        m: find_route(G, src, dst, s.alphas[m], ri.risk, ri.excluded, speed)
+        m: find_route(G, src, dst, s.alphas[m], ri.risk, ri.excluded, speed, escape=True)
         for m in dict.fromkeys(["shortest", *modes])
     }
     rain = {"rain_1h_mm": ri.rain_1h_mm, "updated_at": ri.updated_at, "scenario": ri.scenario}
@@ -66,7 +68,7 @@ def plan_routes(start, end, modes: list[str], ri: RiskInput, s: Settings = setti
     base_min = duration_min(found["shortest"].distance_m, ri.rain_1h_mm, s)
     routes = [_route_json(m, found[m], G, start, end, base_min, speed, ri, s) for m in modes]
     # 출발·도착이 같으므로 모드와 관계없이 한 번만 계산 (경로가 있으면 이 값도 항상 있음)
-    unavoidable = min_danger_length(G, src, dst, ri.risk, ri.excluded)
+    unavoidable = min_danger_length(G, src, dst, ri.risk, ri.excluded, escape=True)
     areas = route_areas([found[m] for m in modes], G, ri, s)
     return {"rain": rain, "routes": routes, "unavoidable_danger_m": round(unavoidable),
             "risk_areas": areas, "fallback": None}

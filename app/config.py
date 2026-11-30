@@ -124,6 +124,9 @@ class Settings(BaseSettings):
     pilot_center_lon: float = 127.0276
     pilot_radius_m: float = 1000.0
 
+    # ---- 출발·도착 지점을 붙일 교차점 (팀 논의 13번) ----
+    snap_surface_max_m: float = 50.0   # 이 거리 안의 가장 가까운 지상 교차점 (없으면 가장 가까운 교차점)
+
     @property
     def alphas(self) -> dict[str, float]:
         """모드 이름 → α"""
