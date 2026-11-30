@@ -8,7 +8,7 @@
 색 규칙: 발산형(빨강 = 주변보다 높음 · 회색 = 비슷 · 파랑 = 낮음), H 는 같은 파랑 계열 3단계,
 '기록 없음'·'그 외'는 회색. 강남역 별표, 500m 축척, 출처 각주.
 
-실행 (레포 최상위 폴더에서, python -m experiments.lowland_dem5 → python -m experiments.lowland 다음에)
+실행 (레포 최상위 폴더에서, python -m preprocess.dem5 → python -m experiments.lowland 다음에)
     python -m experiments.plot_lowland
 결과: experiments/results/lowland/*.png
 """
@@ -36,7 +36,7 @@ from matplotlib.lines import Line2D  # noqa: E402
 from rasterio.warp import Resampling, reproject  # noqa: E402
 
 from experiments.lowland import LANDMARKS, RESULTS_DIR, flood_flags, read_dem  # noqa: E402
-from experiments.lowland_dem5 import CONTOUR_LAYER, CONTOUR_Z, SPOT_LAYER  # noqa: E402
+from preprocess.dem5 import CONTOUR_LAYER, CONTOUR_Z, SPOT_LAYER  # noqa: E402
 
 KOREAN_FONTS = [
     "AppleGothic",

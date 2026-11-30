@@ -7,16 +7,9 @@ import pytest
 from rasterio.transform import from_origin
 from shapely.geometry import LineString
 
-from experiments.lowland import (
-    agreement,
-    focal_mean,
-    lowland_score,
-    sample,
-    segment_lowland,
-    summarize,
-    threshold_table,
-)
-from experiments.lowland_dem5 import contour_points, dedupe, spot_cross_validation, tin_grid, triangle_stats
+from experiments.lowland import agreement, segment_lowland, summarize, threshold_table
+from preprocess.dem5 import contour_points, dedupe, spot_cross_validation, tin_grid, triangle_stats
+from preprocess.lowland import focal_mean, lowland_score, sample
 
 
 def bowl(n=81, res=10.0, depth=6.0, radius_m=150.0):

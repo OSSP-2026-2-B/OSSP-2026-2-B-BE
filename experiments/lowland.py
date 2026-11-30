@@ -1,17 +1,17 @@
 """저지대(L) 사전 분석 — DEM 으로 구간별 L 을 계산해 침수이력 H 와 비교한다 (발표 디펜스용).
 
-서비스 위험도에는 넣지 않는다 (시연 수치·α 를 다시 맞춰야 하고, 3m 기준이 이 분지에서 포화).
 교수님 피드백 '침수 이유와 위험 선정의 설득력'에 답하려고, 침수흔적(H)이 지형적으로 낮은 곳에
 몰려 있는지, 기록이 없던 곳의 2022년 침수를 저지대가 미리 가리켰는지 확인한다.
+L 계산 자체는 서비스 전처리(preprocess/lowland.py)와 같은 함수를 쓴다.
 
     L(e) = clip( max(반경 200m 평균고도 - z, 반경 1km 평균고도 - z) / 3m , 0, 1 )   (수정 기획서 5장)
 
 - z: 구간 중점 고도 (DEM 양선형 보간)
 - 원형 반경 평균은 FFT 합성곱 (5m 격자 1km 반경 = 약 12만 칸이어도 1~2초)
-- 두 DEM 을 같은 방법으로 돌려 비교한다: 공개DEM 90m / 1:5000 수치지형도 TIN 5m (experiments/lowland_dem5.py)
+- 두 DEM 을 같은 방법으로 돌려 비교한다: 공개DEM 90m / 1:5000 수치지형도 TIN 5m (preprocess/dem5.py)
 
 실행 (레포 최상위 폴더에서, 데이터 준비는 docs/lowland.md)
-    python -m experiments.lowland_dem5      # 먼저 5m DEM → data/dem5.tif
+    python -m preprocess.dem5      # 먼저 5m DEM → data/dem5.tif
     python -m experiments.lowland
 결과: experiments/results/lowland/ 에 구간별 CSV(90m·5m), 요약 JSON, 기준값 표 CSV
 """
@@ -19,22 +19,17 @@
 import argparse
 import glob
 import json
-import math
 from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
-import rasterio
-from rasterio.merge import merge
-from scipy import ndimage, signal
+
+from app.config import settings
+from preprocess.lowland import lowland_fields, read_dem, sample, segment_values
 
 RESULTS_DIR = Path("experiments/results/lowland")
-NODATA = -9999.0
-RADIUS_LOCAL_M = 200.0
-RADIUS_WIDE_M = 1000.0
-FULL_M = 3.0  # 주변보다 3m 낮으면 L = 1
-LOWLAND_L = 0.5  # 저지대 판정 (= 주변보다 1.5m 이상 낮음)
+LOWLAND_L = settings.lowland_min_l  # 저지대 판정 (= 주변보다 1.5m 이상 낮음)
 THRESHOLDS_M = (1.5, 3.0, 5.0, 8.0, 10.0)
 LANDMARKS = {  # 기준점 (위경도는 대략)
     "강남역": (127.0276, 37.4979),
@@ -48,73 +43,19 @@ LANDMARKS = {  # 기준점 (위경도는 대략)
 # ---------- 계산 (순수 함수) ----------
 
 
-def read_dem(paths: list[str]) -> tuple[np.ndarray, "rasterio.Affine", "rasterio.crs.CRS"]:
-    """DEM 도엽 여러 장을 합쳐 (고도 배열[nodata=NaN], transform, crs)"""
-    srcs = [rasterio.open(p) for p in paths]
-    try:
-        dem, transform = merge(srcs, nodata=NODATA)
-        crs = srcs[0].crs
-    finally:
-        for s in srcs:
-            s.close()
-    dem = dem[0].astype("float64")
-    return np.where(dem > -9000, dem, np.nan), transform, crs
-
-
-def focal_mean(arr: np.ndarray, radius_m: float, res: float) -> tuple[np.ndarray, int]:
-    """원형 반경 안 평균 (NaN 칸은 빼고 평균). 반환: (평균 배열, 커널 칸 수)"""
-    r = radius_m / res
-    n = int(math.ceil(r))
-    yy, xx = np.mgrid[-n : n + 1, -n : n + 1]
-    k = ((xx**2 + yy**2) <= r**2).astype(float)
-    filled = np.where(np.isnan(arr), 0, arr)
-    w = (~np.isnan(arr)).astype(float)
-    s = signal.fftconvolve(filled, k, mode="same")
-    c = signal.fftconvolve(w, k, mode="same")
-    return s / np.maximum(c, 1e-9), int(k.sum())
-
-
-def sample(arr: np.ndarray, transform, xs, ys) -> np.ndarray:
-    """좌표(DEM 좌표계) → 픽셀 중심 기준 양선형 보간"""
-    inv = ~transform
-    xs, ys = np.atleast_1d(xs).astype(float), np.atleast_1d(ys).astype(float)
-    cols, rows = inv.a * xs + inv.b * ys + inv.c, inv.d * xs + inv.e * ys + inv.f
-    return ndimage.map_coordinates(arr, [rows - 0.5, cols - 0.5], order=1, mode="nearest")
-
-
-def lowland_score(diff_m, full_m: float = FULL_M):
-    """주변보다 낮은 정도(m) → L (0~1)"""
-    return np.clip(np.asarray(diff_m) / full_m, 0, 1)
-
-
 def segment_lowland(seg: gpd.GeoDataFrame, dem: np.ndarray, transform, crs) -> tuple[pd.DataFrame, dict]:
     """구간마다 z·diff200·diff1k·L. 반환: (구간 표, DEM 정보·기준점 고도)"""
     res = transform.a
-    m_local, k_local = focal_mean(dem, RADIUS_LOCAL_M, res)
-    m_wide, k_wide = focal_mean(dem, RADIUS_WIDE_M, res)
-    mid = gpd.GeoSeries(seg.geometry.interpolate(0.5, normalized=True), crs=seg.crs).to_crs(crs)
-    xs, ys = mid.x.values, mid.y.values
-    z = sample(dem, transform, xs, ys)
-    diff200 = sample(m_local, transform, xs, ys) - z
-    diff1k = sample(m_wide, transform, xs, ys) - z
-    diff = np.maximum(diff200, diff1k)
-    df = pd.DataFrame(
-        {
-            "segment_id": seg["segment_id"].values,
-            "z": z,
-            "diff200": diff200,
-            "diff1k": diff1k,
-            "L": lowland_score(diff),
-            "L_diff_m": diff,
-        }
-    )
+    fields = lowland_fields(dem, res)
+    df = segment_values(seg, dem, fields, transform, crs)
     lm = gpd.GeoSeries(
         gpd.points_from_xy([v[0] for v in LANDMARKS.values()], [v[1] for v in LANDMARKS.values()]), crs=4326
     ).to_crs(crs)
     lz = sample(dem, transform, lm.x.values, lm.y.values)
-    lw = sample(m_wide, transform, lm.x.values, lm.y.values)
+    lw = sample(fields["wide"], transform, lm.x.values, lm.y.values)
     info = {
-        "dem": {"res_m": res, "crs": str(crs), "kernel_px_200m": k_local, "kernel_px_1km": k_wide},
+        "dem": {"res_m": res, "crs": str(crs), "kernel_px_200m": fields["kernel_px_local"],
+                "kernel_px_1km": fields["kernel_px_wide"]},
         "landmarks": {
             k: {"z": round(float(a), 1), "mean1km_minus_z": round(float(b - a), 1)}
             for k, a, b in zip(LANDMARKS, lz, lw, strict=True)
@@ -256,7 +197,7 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description="저지대(L) 사전 분석: 90m·5m DEM 비교")
     p.add_argument("--gpkg", default="data/segments.gpkg")
     p.add_argument("--dem90", default="data/raw/dem90/*/*.img", help="공개DEM 90m 도엽 (glob 또는 쉼표 목록)")
-    p.add_argument("--dem5", default="data/dem5.tif", help="python -m experiments.lowland_dem5 결과")
+    p.add_argument("--dem5", default="data/dem5.tif", help="python -m preprocess.dem5 결과")
     p.add_argument("--out", default=str(RESULTS_DIR))
     args = p.parse_args(argv)
 

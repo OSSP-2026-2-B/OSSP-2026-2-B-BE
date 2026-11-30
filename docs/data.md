@@ -31,7 +31,12 @@ python -m preprocess.build_segments --inspect
 python -m preprocess.build_segments
 # (3) 다음부터는 저장된 보행망으로 (OSM 은 계속 바뀌므로 같은 결과 재현용)
 python -m preprocess.build_segments --graphml data/raw/walk.graphml
+# (4) 저지대 L 추가 — 1:5000 수치지형도 → 5m DEM → 구간별 L (docs/lowland.md 1장의 원본 필요)
+python -m preprocess.dem5
+python -m preprocess.lowland
 ```
+
+(1)~(3) 으로 보행망을 다시 만들면 L 열이 없어지므로 (4) 를 꼭 다시 실행합니다. L 열이 없으면 서버는 L = 0 으로 봅니다.
 
 열 이름이 다르면 `preprocess/flood_history.py` 의 `DEPTH_COLUMNS`(침수심), `DATE_COLUMNS`(침수 시작일) 에 추가합니다.
 실행이 끝나면 구간 수, 지하 구간 수, 연도별 침수이력 구간 수가 출력됩니다.
@@ -51,6 +56,8 @@ python -m preprocess.build_segments --graphml data/raw/walk.graphml
 | `H` | float 0~1 | 침수이력 |
 | `H_count` | int | 흔적이 있는 연도 수 |
 | `H_years` | str | 예: `2010,2011,2022` |
+| `L` | float 0~1 | 저지대: 주변(반경 200m·1km) 평균고도보다 낮은 정도 ÷ 3m (`preprocess/lowland.py`) |
+| `L_diff_m` | float | 주변 평균고도보다 낮은 정도 m (음수 = 주변보다 높음) |
 | `geometry` | LineString | |
 
 ### `nodes` 레이어
@@ -71,6 +78,9 @@ python -m preprocess.build_segments --graphml data/raw/walk.graphml
   - 겹치지 않고 **반경 30m 안이면** `min(1, F_SHIM / 0.5m) × 0.5`
   - 침수심이 비어 있으면 흔적이 있다는 사실만으로 1 (보수적)
   - 구간의 H = 모든 흔적 중 최댓값
+- **L** (저지대, 수정 기획서 5장): `clip(max(반경 200m 평균고도 − z, 반경 1km 평균고도 − z) ÷ 3m, 0, 1)`.
+  z 는 구간 중점 고도. DEM 은 1:5000 수치지형도 등고선·표고점으로 만든 TIN 5m (`preprocess/dem5.py`).
+  위험도에서는 1시간 55mm 부터 깨어나 100mm 에서 최대 (`docs/lowland.md` 7장).
 - **침수 연도** (`H_years`): 파일 연도가 아니라 침수 시작일의 연도
   (`F_SAT_YMD` → `피해일시` → `F_YR` → 파일 연도 순). 예) 2018년 파일에 2020년 호우 기록,
   2024년 파일에 2023년 기록이 섞여 있음.

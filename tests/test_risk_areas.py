@@ -89,6 +89,13 @@ def test_merge_reasons_by_frequency():
     assert merge_reasons([["A", "A"]]) == ["A"]
 
 
+def test_merge_reasons_lowland_last():
+    """저지대 태그는 더 많은 구간에 붙어 있어도 직접 원인(침수흔적·지하) 다음"""
+    low = "저지대 (주변보다 3m 이상 낮음)"
+    tags = [["침수흔적 1회 (2022)", low], [low], [low], ["지하보도", low]]
+    assert merge_reasons(tags) == ["침수흔적 1회 (2022)", "지하보도", low]
+
+
 def test_area_layer_bbox_and_shape():
     lines = to_lines(_gdf())
     snap = {"risk": {1: 0.85, 2: 0.4, 9: 0.85}, "excluded": set(), "reasons": {},

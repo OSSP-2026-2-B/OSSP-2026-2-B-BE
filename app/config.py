@@ -54,9 +54,9 @@ class Settings(BaseSettings):
     risk_u_s: float = 0.5    # U 지하 구간
     risk_u_a: float = 30.0
     risk_u_b: float = 72.0
-    risk_l_s: float = 0.5    # L 저지대 (2차)
-    risk_l_a: float = 30.0
-    risk_l_b: float = 50.0
+    risk_l_s: float = 0.5    # L 저지대: 기록 없던 저지대의 2022년 침수 비율 50.7% (docs/lowland.md 7장)
+    risk_l_a: float = 55.0   # 침수예보 강우 조건(1시간 55mm, o_h_1h_mm)부터 깨어남. 기획서 원안 30
+    risk_l_b: float = 100.0  # 2022.8.8 처럼 시간당 100mm 에서 최대. 기획서 원안 50
     risk_w_s: float = 0.6    # W 하천 인접 (확장)
     risk_w_a: float = 30.0
     risk_w_b: float = 72.0
@@ -67,6 +67,13 @@ class Settings(BaseSettings):
 
     # ---- 통행 제외 규칙 1: 통제 지점 반경 ----
     its_control_radius_m: float = 30.0
+
+    # ---- 저지대 L (preprocess/lowland.py, docs/lowland.md) ----
+    lowland_radius_local_m: float = 200.0   # 주변 평균고도 반경 (좁게)
+    lowland_radius_wide_m: float = 1000.0   # 주변 평균고도 반경 (넓게)
+    lowland_full_m: float = 3.0             # 주변 평균보다 3m 낮으면 L = 1
+    lowland_min_l: float = 0.5              # 저지대 기준 (= 1.5m 이상 낮음): 이유 태그·통행 제외 규칙 2
+    lowland_dem_path: str = "data/dem5.tif"  # python -m preprocess.dem5 결과 (git 에 안 올라감)
 
     # ---- 전처리: 보행망·침수이력 ----
     segment_max_m: float = 25.0          # 엣지를 이 길이 이하로 같은 길이 분할

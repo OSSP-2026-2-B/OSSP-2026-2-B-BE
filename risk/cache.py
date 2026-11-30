@@ -44,7 +44,7 @@ from collectors import aws_rain, kma_ultra, seoul_incident, seoul_rain
 from collectors.common import CollectorError, now_kst
 from collectors.its_control import ControlPoint
 from risk.exclusion import rule1_excluded, rule2_excluded
-from risk.model import compute_risks, reasons
+from risk.model import activations, compute_risks, reasons
 from routing.locate import to_xy
 
 logger = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ CLOSURE_KIND = "시나리오"   # closures 통제 종류 → 이유 태그 '도�
 @dataclass
 class StaticData:
     """data/segments.gpkg 에서 한 번만 읽는 정적 요인"""
-    factors: dict[int, dict[str, float]]            # segment_id → {"H", "U"}
+    factors: dict[int, dict[str, float]]            # segment_id → {"H", "U", "L"}
     info: dict[int, dict]                           # segment_id → reasons() 인자
     gdf: object = None                              # segment_id·geometry GeoDataFrame (규칙 1)
 
@@ -71,11 +71,13 @@ def load_static(path: str) -> StaticData:
         sid = int(r.segment_id)
         H = float(getattr(r, "H", 0) or 0)
         U = int(getattr(r, u_col, 0) or 0)
-        factors[sid] = {"H": H, "U": U}
+        L = float(getattr(r, "L", 0) or 0)   # 저지대 (preprocess/lowland.py). 열이 없으면 0
+        factors[sid] = {"H": H, "U": U, "L": L}
         info[sid] = {
             "H": H, "H_count": int(getattr(r, "H_count", 0) or 0),
             "H_years": str(getattr(r, "H_years", "") or ""),
             "U": U, "U_reason": str(getattr(r, "U_reason", "") or "").strip(),
+            "L": L,
         }
     return StaticData(factors, info, seg[["segment_id", "geometry"]])
 
@@ -236,11 +238,13 @@ def build_risk_cache(
         for kind in sorted({c.kind for c in controls})
     }
     ex2 = rule2_excluded(static.factors, rain["rain_1h_mm"], rain["rain_3h_mm"], s)
+    # 저지대 태그는 L 이 실제로 위험도에 들어갈 때만 (침수예보 강우 55mm 를 넘을 때)
+    lowland_active = activations(rain["rain_1h_mm"], rain["rain_15m_mm"], s)["L"] > 0
     excluded = ex2.union(*ex1_by_kind.values())
     return {
         "risk": risk,
         "excluded": excluded,
-        "reasons": _reasons(static, risk, ex1_by_kind, ex2),
+        "reasons": _reasons(static, risk, ex1_by_kind, ex2, lowland_active),
         "rain": {**rain, "updated_at": _iso(rain["updated_at"]),
                  "last_normal_at": _iso(rain["last_normal_at"])},
         "control_points": [
@@ -251,11 +255,11 @@ def build_risk_cache(
     }
 
 
-def _reasons(static, risk, ex1_by_kind, ex2) -> dict[int, list[str]]:
+def _reasons(static, risk, ex1_by_kind, ex2, lowland_active: bool = True) -> dict[int, list[str]]:
     """위험도 > 0 이거나 통행 제외인 구간의 이유 태그 (정적 요인 → 도로 통제 → 침수경보 순)"""
     out = {}
     for sid in set(risk).union(ex2, *ex1_by_kind.values()):
-        tags = reasons(**static.info.get(sid, {}))
+        tags = reasons(**static.info.get(sid, {}), L_active=lowland_active)
         tags += [f"도로 통제 ({kind})" for kind, segs in ex1_by_kind.items() if sid in segs]
         if sid in ex2:
             tags.append(RULE2_REASON)
