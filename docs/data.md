@@ -139,4 +139,42 @@ live 결과 (2026-11-13): 서울시 1,200행 → 좌표 오류 6 제외, 강남�
 서이초등학교(713m)·원명초등학교(987m)·반포고등학교(1,105m). 나머지 13곳은 그래프 밖(경로 계산 불가).
 
 읽기: `from preprocess.shelters import load_shelters` → `Shelter(shelter_id, name, address, lng, lat, capacity)` 목록.
-경로 안내는 시설 좌표를 `routing.locate.to_xy` 로 바꿔 가장 가까운 그래프 노드에 붙이면 됩니다.
+경로 안내(`routing/fallback.py`)는 시설 좌표를 출발·도착 지점과 같이 50m 안의 가장 가까운 지상 교차점에 붙입니다
+(`NodeIndex.snap`, 지하 통로 안 교차점에는 붙이지 않음).
+
+## 7. 데이터 출처와 라이선스
+
+코드는 MIT License(`LICENSE`)이고, 데이터는 출처마다 이용 조건이 다릅니다. 원본 파일은 레포에 올리지 않고
+받는 방법만 적으며, 레포에는 아래 '레포에 있는 것' 열의 파생 결과와 수집기 샘플 응답만 있습니다.
+
+| 데이터 | 제공 | 쓰는 곳 | 레포에 있는 것 | 이용 조건 |
+| --- | --- | --- | --- | --- |
+| OpenStreetMap 보행망 | © OpenStreetMap contributors (Overpass API, OSMnx 로 받음) | 보행 그래프 | `data/segments.gpkg` 의 구간·교차점 | ODbL 1.0 |
+| 서울특별시 침수흔적도 2010~2025 | 서울특별시 (공공데이터포털 파일데이터 "서울특별시_침수흔적도") | 침수이력 H | `segments.gpkg` 의 `H`·`H_count`·`H_years` (원본 폴리곤은 없음) | ☐ |
+| 서울시 강우량 정보 (10분, `ListRainfallService`) | 서울특별시 (서울 열린데이터광장 Open API) | 실시간 1시간·3시간 강우 | 샘플 응답 `collectors/fixtures/seoul_rain.json` | ☐ |
+| 기상청 단기예보 조회서비스 초단기실황 (`getUltraSrtNcst`) | 기상청 (공공데이터포털 Open API) | 서울시 강우가 늦을 때 대체 | 샘플 `kma_ultra.json` | ☐ |
+| 방재기상관측(AWS) 매분자료 (`nph-aws2_min`) | 기상청 API허브 | 15분 강우 (침수예보 조건) | 샘플 `aws_min.txt` | ☐ |
+| 기상특보 현황 (`wrn_now_data`) | 기상청 API허브 | 강우 상태 바 [확인] 배지 | 샘플 `kma_warning.json` | ☐ |
+| 서울시 실시간 돌발 정보 (`AccInfo`, OA-13315) | 서울특별시 (서울 열린데이터광장 Open API) | 통행 제외 규칙 1 (전면통제·땅꺼짐) | 샘플 `seoul_incident.xml` | ☐ |
+| 서울시 이재민임시주거시설 (`TbGtnVictP`, OA-21068) | 서울특별시 (서울 열린데이터광장 Open API) | 경로 없음 → 임시주거시설 안내 | `data/shelters.csv` 20곳 (번호·이름·주소·좌표·수용능력), 샘플 `seoul_shelters.json` | ☐ |
+| 1:5000 수치지형도 v2.0 (등고선·표고점) | 국토지리정보원 (국토정보플랫폼) | 5m DEM → 저지대 L | `segments.gpkg` 의 `L`·`L_diff_m` (원본·DEM 파일은 없음) | ☐ |
+| 공개DEM 90m | 국토지리정보원 (국토정보플랫폼) | 저지대 분석 비교 (서비스는 안 씀) | `experiments/results/lowland/` 의 구간 값·그림 | ☐ |
+| (참고) 돌발상황 정보 (`eventInfo`) | 국가교통정보센터 | 지금은 안 씀 (2026-11-17 서울시 돌발 정보로 대체) | 샘플 `its_events.json` | ☐ |
+
+☐ = 이용허락범위(공공누리 유형 또는 제공처 이용약관)를 각 데이터 페이지에서 아직 확인하지 못함. 확인하면 유형과 확인 날짜를 적는다.
+
+**OpenStreetMap (ODbL 1.0)**
+
+- `data/segments.gpkg` 는 OSM 보행망을 25m 로 나누고 속성(U·H·L)을 붙인 **파생 데이터베이스**이므로 ODbL 1.0 을 따릅니다.
+  이 파일을 다시 배포하거나 공개 서비스에 쓸 때는 "© OpenStreetMap contributors" 출처 표기와 ODbL 링크를 함께 두고,
+  파생 데이터베이스도 ODbL 로 공개합니다 (https://www.openstreetmap.org/copyright).
+- 레포의 MIT License 는 코드에만 적용되고 `data/segments.gpkg` 에는 적용되지 않습니다.
+- 경로 응답(경로 선)과 지도 화면은 OSM 을 쓴 결과물(Produced Work)이므로 화면에 OSM 출처를 표기합니다 (FE 담당 확인).
+
+**공공 데이터**
+
+- 공공누리 제1유형(출처표시)이면 출처만 밝히면 변경·상업적 이용이 모두 됩니다. 제3·4유형(변경금지)이면 원본을 가공한 값
+  (`H`·`L` 처럼 구간에 붙인 값)을 공개하는 것이 문제가 될 수 있어, 그런 데이터가 있으면 팀에서 다시 판단합니다.
+- 출처 표기 예: "서울특별시 침수흔적도(2010~2025), 서울 열린데이터광장 강우량·실시간 돌발 정보·이재민임시주거시설,
+  기상청 초단기실황·방재기상관측·기상특보, 국토지리정보원 1:5000 수치지형도·공개DEM 을 이용했습니다."
+- API 응답(강우·특보·통제)은 실행할 때 받아 쓰고 저장하지 않습니다. 샘플 응답(fixture)은 실제 응답 형식에 맞춘 테스트용 몇 건입니다.
