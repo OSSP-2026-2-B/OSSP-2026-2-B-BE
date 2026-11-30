@@ -107,15 +107,30 @@ def compute_risks(
     return out
 
 
+LOWLAND_TAG = "저지대"   # 이유 태그 앞부분 (risk.areas.merge_reasons 가 순서를 정할 때 씀)
+
+
+def lowland_tag(L: float, s: Settings = settings) -> str | None:
+    """저지대 이유 태그. 구간마다 값이 달라도 지도 면에서 태그가 늘어나지 않도록 두 단계로만 적는다.
+    예) L=1 → '저지대 (주변보다 3m 이상 낮음)', 0.5≤L<1 → '저지대 (주변보다 1.5m 이상 낮음)'"""
+    if not L or L < s.lowland_min_l:
+        return None
+    meters = s.lowland_full_m if L >= 1 else s.lowland_min_l * s.lowland_full_m
+    return f"{LOWLAND_TAG} (주변보다 {meters:g}m 이상 낮음)"
+
+
 def reasons(
     H: float = 0.0,
     H_count: int = 0,
     H_years: str = "",
     U: int = 0,
     U_reason: str = "",
+    L: float = 0.0,
+    L_active: bool = True,
 ) -> list[str]:
     """화면의 "왜 이 길을 피하나요?" 이유 태그.
-    예) ['침수흔적 3회 (2010·2011·2022)', '지하보도']"""
+    예) ['침수흔적 3회 (2010·2011·2022)', '지하보도', '저지대 (주변보다 3m 이상 낮음)']
+    L_active: 지금 강우에서 L 이 위험도에 들어가는지 (a_L 55mm 이하이면 저지대 태그를 붙이지 않음)"""
     out = []
     if H and H > 0 and H_count:
         years = [y for y in str(H_years or "").split(",") if y]
@@ -125,4 +140,7 @@ def reasons(
         out.append(tag)
     if U:
         out.append(U_reason or "지하 구간")
+    tag = lowland_tag(L) if L_active else None
+    if tag:
+        out.append(tag)
     return out

@@ -20,6 +20,7 @@ from shapely.geometry import LineString, Polygon
 from shapely.geometry.polygon import orient
 
 from app.config import Settings, settings
+from risk.model import LOWLAND_TAG
 from routing.cost import risk_grade
 from routing.locate import to_lnglat, to_lnglat_arrays
 
@@ -104,11 +105,15 @@ def build_areas(
 
 
 def merge_reasons(tag_lists: Iterable[list[str]]) -> list[str]:
-    """구간들의 이유 태그 합집합. 많은 구간에 붙은 태그부터 (같으면 먼저 나온 순)"""
+    """구간들의 이유 태그 합집합. 많은 구간에 붙은 태그부터 (같으면 먼저 나온 순).
+    저지대 태그는 거의 모든 구간에 붙어 빈도순이면 늘 맨 앞에 오므로, 직접 원인(침수흔적·지하·통제)
+    다음에 둔다."""
     counts = Counter()
     for tags in tag_lists:
         counts.update(dict.fromkeys(tags, 1))
-    return [tag for tag, _ in counts.most_common()]
+    ordered = [tag for tag, _ in counts.most_common()]
+    lowland = [t for t in ordered if t.startswith(LOWLAND_TAG)]
+    return [t for t in ordered if t not in lowland] + lowland
 
 
 def _feature(area_id, poly: Polygon, group, members, risk, reasons, geoms, s) -> dict:

@@ -1,4 +1,4 @@
-"""1:5000 수치지형도 등고선·표고점 → TIN(Delaunay 선형 보간) → 5m DEM + 품질 확인 (저지대 사전 분석용).
+"""1:5000 수치지형도 등고선·표고점 → TIN(Delaunay 선형 보간) → 5m DEM + 품질 확인 (저지대 L 의 입력).
 
 입력 (docs/lowland.md 1장): 국토정보플랫폼 1:5000 수치지형도 v2.0 SHP, 도엽마다 폴더 하나
 - 등고선 N3L_F0010000 (속성 등고수치, 주곡선·계곡선 5m 간격)
@@ -11,7 +11,7 @@
 3. Delaunay 삼각망 + 삼각형 안 평면 보간 → 5m 격자 (측정값을 그대로 지나고, 없는 봉우리·웅덩이를 만들지 않음)
 
 실행 (레포 최상위 폴더에서)
-    python -m experiments.lowland_dem5
+    python -m preprocess.dem5
 결과: data/dem5.tif · data/dem5_contours_only.tif (git 에 안 올라감), experiments/results/lowland/dem5_qc.json
 """
 
@@ -30,7 +30,7 @@ from rasterio.warp import Resampling, reproject
 from scipy.interpolate import LinearNDInterpolator
 from scipy.spatial import Delaunay
 
-from experiments.lowland import LANDMARKS, NODATA, RESULTS_DIR, read_dem, sample
+from preprocess.lowland import NODATA, read_dem, sample
 
 RES_M = 5.0  # DEM 격자 — 1:5000 주곡선 간격과 같음 (1m 는 새 정보 없이 계산만 무거움)
 DENSIFY_M = 5.0  # 등고선 꼭짓점 최대 간격
@@ -38,6 +38,8 @@ DEM_PAD_M = 1100.0  # 그래프 범위 + 1.1km 까지 (반경 1km 평균에 필�
 PT_PAD_M = 1600.0  # TIN 점은 더 넓게 (가장자리 삼각형 불안정 방지)
 CONTOUR_LAYER, SPOT_LAYER = "N3L_F0010000", "N3P_F0020000"
 CONTOUR_Z, SPOT_Z = "등고수치", "수치"
+GANGNAM = (127.0276, 37.4979)   # 품질 확인 기준점 (강남역)
+QC_PATH = "experiments/results/lowland/dem5_qc.json"
 
 
 # ---------- 계산 (순수 함수) ----------
@@ -154,7 +156,7 @@ def build(
 
     # ---- 품질 확인 ----
     gs = (
-        gpd.GeoSeries.from_xy([LANDMARKS["강남역"][0]], [LANDMARKS["강남역"][1]], crs=4326)
+        gpd.GeoSeries.from_xy([GANGNAM[0]], [GANGNAM[1]], crs=4326)
         .to_crs(5186)
         .iloc[0]
     )
@@ -271,7 +273,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--gpkg", default="data/segments.gpkg")
     p.add_argument("--dem90", default="data/raw/dem90/*/*.img", help="비교용 공개DEM 90m (없으면 비교 생략)")
     p.add_argument("--out", default="data", help="DEM GeoTIFF 저장 폴더")
-    p.add_argument("--qc", default=str(RESULTS_DIR / "dem5_qc.json"))
+    p.add_argument("--qc", default=QC_PATH)
     args = p.parse_args(argv)
 
     dirs = sorted(d for d in glob.glob(args.topo) if Path(d, f"{CONTOUR_LAYER}.shp").exists())
