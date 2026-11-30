@@ -8,18 +8,28 @@ from app.api.routes import LatLng
 from app.config import Settings
 from app.main import app
 from routing.astar import RouteResult, find_route
-from routing.locate import in_pilot_area, to_lnglat, to_xy
-from routing.service import RiskInput, danger_sections, get_graph, plan_routes
+from routing.locate import in_pilot_area, surface_nodes, to_lnglat, to_xy
+from routing.service import RiskInput, danger_sections, get_graph, get_shelters, plan_routes
 
 START = LatLng(lat=37.4979, lng=127.0276)  # 강남역
 END = LatLng(lat=37.5045, lng=127.0250)    # 북쪽 약 800m
 
 
-def shortest_segments() -> list[int]:
+def snapped(p: LatLng) -> int:
+    """서비스와 같은 방법(지상 교차점 snap)으로 붙인 교차점"""
     G, index = get_graph()
-    src, _ = index.nearest(*to_xy(START.lat, START.lng))
-    dst, _ = index.nearest(*to_xy(END.lat, END.lng))
-    return find_route(G, src, dst, alpha=0).segment_ids
+    return index.snap(*to_xy(p.lat, p.lng))[0]
+
+
+def edges_at(node: int) -> set[int]:
+    """교차점에 붙은 모든 길 (여기를 모두 통행 제외하면 그 교차점은 갇힌다)"""
+    G, _ = get_graph()
+    return {key for _, _, key in G.edges(node, keys=True)}
+
+
+def shortest_segments() -> list[int]:
+    G, _ = get_graph()
+    return find_route(G, snapped(START), snapped(END), alpha=0).segment_ids
 
 
 def test_coordinate_round_trip():
@@ -68,9 +78,9 @@ def test_unavoidable_danger():
     assert unavoidable < out["routes"][0]["danger_length_m"]   # 최단 경로 위험은 돌아가면 줄일 수 있음
 
     # 도착 교차점에 붙은 길이 모두 위험이면 마지막 길 하나는 어느 경로로 가도 지나야 한다
-    G, index = get_graph()
-    dst, _ = index.nearest(*to_xy(END.lat, END.lng))
-    last = {key: 0.9 for _, _, key in G.edges(dst, keys=True)}
+    G, _ = get_graph()
+    dst = snapped(END)
+    last = {key: 0.9 for key in edges_at(dst)}
     shortest_last = min(d["length"] for _, _, d in G.edges(dst, data=True))
     out = plan_routes(START, END, ["balanced"], RiskInput(risk=last, rain_1h_mm=60))
     assert out["unavoidable_danger_m"] == round(shortest_last)
@@ -87,9 +97,7 @@ def test_caution_only_route_grade():
 
 
 def test_no_route_gives_shelter():
-    G, index = get_graph()
-    dst, _ = index.nearest(*to_xy(END.lat, END.lng))
-    blocked = {key for _, _, key in G.edges(dst, keys=True)}  # 도착 교차점의 모든 길 통제
+    blocked = edges_at(snapped(END))  # 도착 교차점의 모든 길 통제
 
     out = plan_routes(START, END, ["balanced"], RiskInput(excluded=blocked))
     fb = out["fallback"]
@@ -104,9 +112,10 @@ def test_no_route_gives_shelter():
 
 
 def test_shelter_unreachable_gives_straight_distance():
-    G, index = get_graph()
-    src, _ = index.nearest(*to_xy(START.lat, START.lng))
-    blocked = {key for _, _, key in G.edges(src, keys=True)}  # 출발 교차점의 모든 길 통제
+    # 출발 교차점을 막으면 이제 출구로 나가는 경로가 나오므로(escape), 도착·시설 교차점을 모두 막아 만든다
+    blocked = edges_at(snapped(END))
+    for sh in get_shelters():
+        blocked |= edges_at(snapped(LatLng(lat=sh.lat, lng=sh.lng)))
 
     fb = plan_routes(START, END, ["balanced"], RiskInput(excluded=blocked))["fallback"]
     assert fb["reachable"] is False
@@ -117,13 +126,42 @@ def test_shelter_unreachable_gives_straight_distance():
 
 def test_no_route_without_shelters(monkeypatch):
     monkeypatch.setattr("routing.service.get_shelters", lambda: [])
-    G, index = get_graph()
-    dst, _ = index.nearest(*to_xy(END.lat, END.lng))
-    blocked = {key for _, _, key in G.edges(dst, keys=True)}
+    blocked = edges_at(snapped(END))
 
     with pytest.raises(ApiError) as e:
         plan_routes(START, END, ["balanced"], RiskInput(excluded=blocked))
     assert e.value.code == "NO_ROUTE"
+
+def test_trapped_start_escapes_to_nearest_exit():
+    # 출발 교차점의 모든 길이 통제(예: 출발지 closures)돼도 가장 가까운 출구로 나가 목적지까지 간다
+    blocked = edges_at(snapped(START))
+    out = plan_routes(START, END, ["shortest", "balanced"], RiskInput(excluded=blocked))
+    assert out["fallback"] is None
+    assert out["unavoidable_danger_m"] == 0
+    for r in out["routes"]:
+        coords = r["geometry"]["coordinates"]
+        assert coords[0] == [START.lng, START.lat]
+        assert coords[-1] == [END.lng, END.lat]
+    # 통제 구간 안을 걷는 것은 처음 나가는 길뿐이고 두 모드가 같은 출구로 나간다
+    G, _ = get_graph()
+    out_blocked = [find_route(G, snapped(START), snapped(END), a, excluded=blocked, escape=True)
+                   for a in (0, 2)]
+    for r in out_blocked:
+        inside = [seg for seg in r.segment_ids if seg in blocked]
+        assert inside == r.segment_ids[:len(inside)] and inside
+    assert out_blocked[0].segment_ids[0] == out_blocked[1].segment_ids[0]
+
+
+def test_snap_never_picks_underground_side_nodes():
+    # 지하 통로 안·지하 사이 조각의 교차점 바로 위에서 찍어도 근처(50m 안) 지상 교차점에 붙는다
+    G, index = get_graph()
+    surface = surface_nodes(G)
+    under = [n for n in G.nodes if n not in surface]
+    assert len(under) == 56                       # 지하 전용 48 + 지하 통로 사이 지상 조각 8
+    for n in under:
+        node, dist = index.snap(G.nodes[n]["x"], G.nodes[n]["y"])
+        assert node in surface and dist <= 50
+
 
 def test_out_of_pilot_area_api():
     res = TestClient(app).post("/api/route", json={

@@ -197,6 +197,34 @@ def test_route_closure_at_destination_gives_shelter():
     assert body["fallback"]["type"] == "shelter"
 
 
+def test_route_closure_at_start_escapes():
+    # 출발지를 막아도(지하 통로 안에서 출발한 상황) 가장 가까운 출구로 나가는 경로가 나온다 (팀 논의 13번)
+    res = client.post("/api/route", json={"start": START, "end": END, "rain_mm": 0, "closures": [START]})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["fallback"] is None
+    assert body["routes"] and body["routes"][0]["geometry"]["coordinates"][0] == [START["lng"], START["lat"]]
+
+
+# 강남역 사거리 지하 통로 위 지점 (가장 가까운 교차점이 지하 통로 안)
+ABOVE_UNDERPASS = {"lat": 37.497668, "lng": 127.028102}
+
+
+def test_route_heavy_rain_end_above_underpass():
+    # 116mm 면 침수경보 기준으로 지하 구간이 막힌다. 예전에는 지하 교차점에 붙어 경로 없음,
+    # 이제는 근처 지상 교차점에 붙어 경로가 나온다
+    from routing.locate import surface_nodes, to_xy
+    from routing.service import get_graph
+
+    G, index = get_graph()
+    assert index.nearest(*to_xy(ABOVE_UNDERPASS["lat"], ABOVE_UNDERPASS["lng"]))[0] not in surface_nodes(G)
+    body = client.post("/api/route", json={"start": START, "end": ABOVE_UNDERPASS, "rain_mm": 116}).json()
+    assert body["fallback"] is None
+    assert len(body["routes"]) == 2
+    end = body["routes"][0]["geometry"]["coordinates"][-1]
+    assert end == [ABOVE_UNDERPASS["lng"], ABOVE_UNDERPASS["lat"]]
+
+
 def test_route_closures_only_use_live_rain(monkeypatch):
     snap = fake_snapshot(rain_1h_mm=30.0)
     use_snapshot(monkeypatch, snap)
