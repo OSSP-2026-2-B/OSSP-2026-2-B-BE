@@ -1,0 +1,337 @@
+{
+ "90m": {
+  "dem": {
+   "res_m": 90.0,
+   "crs": "EPSG:5179",
+   "kernel_px_200m": 13,
+   "kernel_px_1km": 385
+  },
+  "landmarks": {
+   "강남역": {
+    "z": 17.1,
+    "mean1km_minus_z": 8.5
+   },
+   "역삼역": {
+    "z": 42.8,
+    "mean1km_minus_z": -6.5
+   },
+   "신논현역": {
+    "z": 20.8,
+    "mean1km_minus_z": 6.3
+   },
+   "교대역": {
+    "z": 19.4,
+    "mean1km_minus_z": 10.4
+   },
+   "양재역": {
+    "z": 30.9,
+    "mean1km_minus_z": -0.3
+   }
+  },
+  "segments": 6553,
+  "z_range": [
+   10.7,
+   67.4
+  ],
+  "diff200_range": [
+   -13.74,
+   7.45
+  ],
+  "diff1k_range": [
+   -33.85,
+   14.84
+  ],
+  "which_scale_wins_1k_share": 66.4,
+  "L_gt0": 5192,
+  "L_ge05": 4594,
+  "L_eq1": 4053,
+  "L_ge05_len_m": 90481,
+  "groups": {
+   "H=1": {
+    "n": 1917,
+    "z_mean": 16.67,
+    "diff1k_mean": 7.46,
+    "L_mean": 0.98,
+    "L>=0.5 %": 97.5,
+    "L=1 %": 96.3
+   },
+   "0<H<1": {
+    "n": 1656,
+    "z_mean": 23.99,
+    "diff1k_mean": 2.8,
+    "L_mean": 0.76,
+    "L>=0.5 %": 76.2,
+    "L=1 %": 68.6
+   },
+   "H=0 (never)": {
+    "n": 2980,
+    "z_mean": 33.08,
+    "diff1k_mean": -2.96,
+    "L_mean": 0.5,
+    "L>=0.5 %": 49.1,
+    "L=1 %": 35.9
+   },
+   "2022 only (new in 2022)": {
+    "n": 1778,
+    "z_mean": 20.08,
+    "diff1k_mean": 5.1,
+    "L_mean": 0.88,
+    "L>=0.5 %": 88.4,
+    "L=1 %": 84.2
+   },
+   "2022 & 2010/2011 (repeat)": {
+    "n": 1386,
+    "z_mean": 17.5,
+    "diff1k_mean": 7.13,
+    "L_mean": 0.94,
+    "L>=0.5 %": 94.2,
+    "L=1 %": 91.2
+   },
+   "U=1 (underground)": {
+    "n": 69,
+    "z_mean": 24.69,
+    "diff1k_mean": 3.53,
+    "L_mean": 0.81,
+    "L>=0.5 %": 75.4,
+    "L=1 %": 69.6
+   },
+   "all": {
+    "n": 6553,
+    "z_mean": 25.98,
+    "diff1k_mean": 1.54,
+    "L_mean": 0.71,
+    "L>=0.5 %": 70.1,
+    "L=1 %": 61.8
+   }
+  },
+  "H>0 % among L>=0.5": 68.2,
+  "H>0 % among L<0.5": 22.5,
+  "H=1 % among L>=0.5": 40.7,
+  "H=1 % among L<0.5": 2.4,
+  "L>=0.5 & H=0 (new risk only from L)": 1462,
+  "among no pre-2022 record: flooded2022 % | L>=0.5": 51.8,
+  "among no pre-2022 record: flooded2022 % | L<0.5": 11.9
+ },
+ "5m": {
+  "dem": {
+   "res_m": 5.0,
+   "crs": "EPSG:5186",
+   "kernel_px_200m": 5025,
+   "kernel_px_1km": 125629
+  },
+  "landmarks": {
+   "강남역": {
+    "z": 17.8,
+    "mean1km_minus_z": 7.9
+   },
+   "역삼역": {
+    "z": 44.2,
+    "mean1km_minus_z": -8.2
+   },
+   "신논현역": {
+    "z": 23.4,
+    "mean1km_minus_z": 3.8
+   },
+   "교대역": {
+    "z": 18.1,
+    "mean1km_minus_z": 10.9
+   },
+   "양재역": {
+    "z": 31.2,
+    "mean1km_minus_z": -0.9
+   }
+  },
+  "segments": 6553,
+  "z_range": [
+   11.4,
+   68.6
+  ],
+  "diff200_range": [
+   -23.07,
+   11.64
+  ],
+  "diff1k_range": [
+   -34.81,
+   12.31
+  ],
+  "which_scale_wins_1k_share": 66.5,
+  "L_gt0": 5250,
+  "L_ge05": 4790,
+  "L_eq1": 4234,
+  "L_ge05_len_m": 94095,
+  "groups": {
+   "H=1": {
+    "n": 1917,
+    "z_mean": 16.51,
+    "diff1k_mean": 7.66,
+    "L_mean": 0.99,
+    "L>=0.5 %": 98.7,
+    "L=1 %": 98.3
+   },
+   "0<H<1": {
+    "n": 1656,
+    "z_mean": 23.47,
+    "diff1k_mean": 3.33,
+    "L_mean": 0.8,
+    "L>=0.5 %": 80.6,
+    "L=1 %": 72.8
+   },
+   "H=0 (never)": {
+    "n": 2980,
+    "z_mean": 33.72,
+    "diff1k_mean": -3.66,
+    "L_mean": 0.52,
+    "L>=0.5 %": 52.5,
+    "L=1 %": 38.4
+   },
+   "2022 only (new in 2022)": {
+    "n": 1778,
+    "z_mean": 19.9,
+    "diff1k_mean": 5.32,
+    "L_mean": 0.91,
+    "L>=0.5 %": 90.8,
+    "L=1 %": 87.1
+   },
+   "2022 & 2010/2011 (repeat)": {
+    "n": 1386,
+    "z_mean": 16.96,
+    "diff1k_mean": 7.7,
+    "L_mean": 0.97,
+    "L>=0.5 %": 96.7,
+    "L=1 %": 94.5
+   },
+   "U=1 (underground)": {
+    "n": 69,
+    "z_mean": 25.05,
+    "diff1k_mean": 3.09,
+    "L_mean": 0.78,
+    "L>=0.5 %": 72.5,
+    "L=1 %": 72.5
+   },
+   "all": {
+    "n": 6553,
+    "z_mean": 26.1,
+    "diff1k_mean": 1.42,
+    "L_mean": 0.73,
+    "L>=0.5 %": 73.1,
+    "L=1 %": 64.6
+   }
+  },
+  "H>0 % among L>=0.5": 67.3,
+  "H>0 % among L<0.5": 19.7,
+  "H=1 % among L>=0.5": 39.5,
+  "H=1 % among L<0.5": 1.4,
+  "L>=0.5 & H=0 (new risk only from L)": 1564,
+  "among no pre-2022 record: flooded2022 % | L>=0.5": 50.7,
+  "among no pre-2022 record: flooded2022 % | L<0.5": 10.4
+ },
+ "thresholds": {
+  "90m": [
+   {
+    "t_m": 1.5,
+    "share_pct": 70.1,
+    "H1_among_pct": 40.7,
+    "H1_capture_pct": 97.5,
+    "new22_hi_pct": 51.8,
+    "new22_lo_pct": 11.9
+   },
+   {
+    "t_m": 3.0,
+    "share_pct": 61.8,
+    "H1_among_pct": 45.5,
+    "H1_capture_pct": 96.3,
+    "new22_hi_pct": 58.2,
+    "new22_lo_pct": 12.8
+   },
+   {
+    "t_m": 5.0,
+    "share_pct": 52.1,
+    "H1_among_pct": 51.0,
+    "H1_capture_pct": 90.8,
+    "new22_hi_pct": 65.1,
+    "new22_lo_pct": 15.6
+   },
+   {
+    "t_m": 8.0,
+    "share_pct": 25.4,
+    "H1_among_pct": 51.8,
+    "H1_capture_pct": 45.1,
+    "new22_hi_pct": 63.5,
+    "new22_lo_pct": 31.4
+   },
+   {
+    "t_m": 10.0,
+    "share_pct": 9.9,
+    "H1_among_pct": 38.7,
+    "H1_capture_pct": 13.1,
+    "new22_hi_pct": 63.0,
+    "new22_lo_pct": 35.1
+   }
+  ],
+  "5m": [
+   {
+    "t_m": 1.5,
+    "share_pct": 73.1,
+    "H1_among_pct": 39.5,
+    "H1_capture_pct": 98.7,
+    "new22_hi_pct": 50.7,
+    "new22_lo_pct": 10.4
+   },
+   {
+    "t_m": 3.0,
+    "share_pct": 64.6,
+    "H1_among_pct": 44.5,
+    "H1_capture_pct": 98.3,
+    "new22_hi_pct": 57.5,
+    "new22_lo_pct": 11.1
+   },
+   {
+    "t_m": 5.0,
+    "share_pct": 54.4,
+    "H1_among_pct": 50.4,
+    "H1_capture_pct": 93.7,
+    "new22_hi_pct": 65.3,
+    "new22_lo_pct": 14.6
+   },
+   {
+    "t_m": 8.0,
+    "share_pct": 24.1,
+    "H1_among_pct": 51.6,
+    "H1_capture_pct": 42.5,
+    "new22_hi_pct": 59.5,
+    "new22_lo_pct": 33.0
+   },
+   {
+    "t_m": 10.0,
+    "share_pct": 8.6,
+    "H1_among_pct": 42.8,
+    "H1_capture_pct": 12.6,
+    "new22_hi_pct": 56.3,
+    "new22_lo_pct": 36.2
+   }
+  ]
+ },
+ "agreement_90m_vs_5m": {
+  "corr_L_diff": 0.859,
+  "corr_z": 0.965,
+  "z_diff_b_minus_a": {
+   "mean": 0.11,
+   "mae": 2.19,
+   "rmse": 3.45
+  },
+  "L_diff_b_minus_a": {
+   "mean": -0.07,
+   "mae": 1.78,
+   "p95_abs": 6.01
+  },
+  "lowland_same_class_pct": 87.9,
+  "lowland_only_a": 300,
+  "lowland_only_b": 496,
+  "H1_among_only_a": 1,
+  "H1_among_only_b": 23,
+  "diff200_ge_1.5m_pct": [
+   20.0,
+   28.6
+  ]
+ }
+}

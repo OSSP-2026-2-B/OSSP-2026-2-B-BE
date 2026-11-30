@@ -1,0 +1,105 @@
+{
+ "inputs": {
+  "sheets": [
+   "37705081",
+   "37705082",
+   "37705083",
+   "37705091",
+   "37705092",
+   "37705093",
+   "37705094",
+   "37709001",
+   "37709002",
+   "37709003",
+   "37709004",
+   "37709012",
+   "37709013",
+   "37709014",
+   "37709015"
+  ],
+  "contours_in_box": 4801,
+  "contour_types": {
+   "주곡선": 3750,
+   "계곡선": 1051
+  },
+  "spots_in_box": 2433,
+  "contour_levels_min_max": [
+   5.0,
+   200.0
+  ],
+  "tin_points": 207474,
+  "tin_points_from_contours": 205041,
+  "tin_triangles": 413303
+ },
+ "dem": {
+  "res_m": 5.0,
+  "crs": "EPSG:5186",
+  "shape": [
+   840,
+   842
+  ],
+  "extent_5186": [
+   200335.0,
+   542170.0,
+   204545.0,
+   546370.0
+  ],
+  "nan_cells": 74,
+  "z_min_max": [
+   4.2,
+   120.1
+  ]
+ },
+ "flat_triangles_area_pct": {
+  "with_spots": {
+   "dem_extent": 14.9,
+   "graph_extent": 13.9,
+   "gangnam_500m": 12.5,
+   "gangnam_500m_largest_flat_m2": 3582.0
+  },
+  "contours_only": {
+   "dem_extent": 34.3,
+   "graph_extent": 40.4,
+   "gangnam_500m": 39.2,
+   "gangnam_500m_largest_flat_m2": 34033.0
+  }
+ },
+ "gangnam_z": {
+  "with_spots": 17.8,
+  "contours_only": 17.9,
+  "dem90": 17.1
+ },
+ "below_lowest_contour": {
+  "lowest_contour_in_graph_m": 15.0,
+  "area_km2": 0.472,
+  "share_of_graph_extent_pct": 11.8,
+  "spots_below_lowest_contour": 36,
+  "spots_in_graph_extent": 391,
+  "contours_only_flat_at_lowest_pct": 96.8
+ },
+ "spot_cv_5fold": {
+  "all": {
+   "n": 2432,
+   "bias_m": 0.14,
+   "mae_m": 0.98,
+   "rmse_m": 1.97,
+   "p95_abs_m": 2.93
+  },
+  "graph_extent": {
+   "n": 391,
+   "bias_m": 0.24,
+   "mae_m": 0.83,
+   "rmse_m": 1.23,
+   "p95_abs_m": 2.67
+  }
+ },
+ "vs_dem90": {
+  "cells": 2254,
+  "mean_diff_5m_minus_90m": 0.05,
+  "rmse_m": 4.75,
+  "mae_m": 3.09,
+  "p95_abs_m": 10.26,
+  "max_abs_m": 39.32,
+  "corr": 0.9508
+ }
+}

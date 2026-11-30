@@ -21,6 +21,7 @@ dependencies:
   - pandas
   # 실험·그래프
   - matplotlib
+  - scipy        # 저지대 분석 (FFT 합성곱·TIN 보간)
   # 개발 도구
   - pytest
   - ruff
