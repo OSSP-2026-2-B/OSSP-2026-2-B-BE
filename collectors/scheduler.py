@@ -1,6 +1,7 @@
 """위험도 캐시 갱신 스케줄러
 
-update_risk_cache() 를 부르고, 돌려받은 분(평소 30 / 강우 시 10) 뒤에 다시 실행되도록 예약한다.
+update_risk_cache() 를 부르고, 돌려받은 분(평소 30 / 강우 시 10 / 실시간 강우를 못 받았으면 3) 뒤에
+다시 실행되도록 예약한다. 갱신 중 오류가 나도 3분 뒤 다시 시도한다.
 """
 
 import logging
@@ -29,19 +30,23 @@ def _schedule(sched: BackgroundScheduler, run_at: datetime) -> None:
         id=JOB_ID,
         replace_existing=True,
         kwargs={"sched": sched},
+        # 예약 시각보다 늦게 실행돼도 건너뛰지 않는다 (기본 1초를 넘겨 건너뛰면 다음 예약이 끊겨 갱신이 멈춤)
+        misfire_grace_time=None,
+        coalesce=True,
     )
 
 
 def run_update(sched: BackgroundScheduler = scheduler, now: datetime | None = None) -> int:
     """위험도 캐시를 갱신하고 다음 실행을 예약한다. 다음 실행까지의 분을 돌려준다."""
     normal = settings.collect_interval_normal_min
-    allowed = {normal, settings.collect_interval_rain_min}
+    retry = settings.collect_interval_retry_min
+    allowed = {normal, settings.collect_interval_rain_min, retry}
 
     try:
         minutes = update_risk_cache()
     except Exception:
-        logger.exception("위험도 갱신 실패 → 평소 주기로 다시 시도")
-        minutes = normal
+        logger.exception("위험도 갱신 실패 → %s분 뒤 다시 시도", retry)
+        minutes = retry
 
     if minutes not in allowed:
         logger.warning("예상 밖 주기 %s분 → %s분으로 대체", minutes, normal)

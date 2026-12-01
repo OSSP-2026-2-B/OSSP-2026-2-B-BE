@@ -56,6 +56,25 @@ def test_no_rain_no_badges():
     assert out["forecast_1h_mm"] is None
 
 
+def test_source_fields_passed_through():
+    snap = snapshot(12.0)
+    snap["rain"].update(source="aws", source_label="기상청 방재 AWS", assumed=False)
+    out = build_observations(snap, [])
+    assert (out["source"], out["source_label"], out["assumed"]) == ("aws", "기상청 방재 AWS", False)
+    assert out["rain_1h_mm"] == 12.0
+
+
+def test_assumed_rain_is_not_shown_as_observation():
+    # 모든 출처 실패 → 경로는 50mm 가정으로 계산하지만, 강우 카드에는 관측값처럼 보이지 않게
+    snap = snapshot(50.0)
+    snap["rain"].update(updated_at=None, delayed=True, source="assumed", assumed=True,
+                        source_label="실시간 강우 미확인 · 시간당 50mm 가정")
+    out = build_observations(snap, [warn("경보")])
+    assert out["rain_1h_mm"] is None and out["updated_at"] is None and out["assumed"] is True
+    assert out["source_label"] == "실시간 강우 미확인 · 시간당 50mm 가정"
+    assert [b["kind"] for b in out["badges"]] == ["confirmed"]   # 기상청 특보만, [추정] 배지는 없음
+
+
 def test_warning_level_shows_strongest():
     out = build_observations(snapshot(0.0), [warn("주의보"), warn("경보")])
     assert out["badges"][0]["label"] == "호우경보"

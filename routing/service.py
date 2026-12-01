@@ -27,6 +27,8 @@ class RiskInput:
     rain_1h_mm: float = 0.0
     updated_at: str | None = None
     scenario: bool = False   # rain_mm 시나리오로 계산했으면 True (응답 rain.scenario)
+    source_label: str | None = None   # 강우 출처 문구 (응답 rain.source_label)
+    assumed: bool = False    # 관측이 아니라 가정 강우로 계산했으면 True (응답 rain.assumed)
 
 
 @lru_cache(maxsize=1)
@@ -57,7 +59,8 @@ def plan_routes(start, end, modes: list[str], ri: RiskInput, s: Settings = setti
         m: find_route(G, src, dst, s.alphas[m], ri.risk, ri.excluded, speed, escape=True)
         for m in dict.fromkeys(["shortest", *modes])
     }
-    rain = {"rain_1h_mm": ri.rain_1h_mm, "updated_at": ri.updated_at, "scenario": ri.scenario}
+    rain = {"rain_1h_mm": ri.rain_1h_mm, "updated_at": ri.updated_at, "scenario": ri.scenario,
+            "source_label": ri.source_label, "assumed": ri.assumed}
     if found["shortest"] is None:
         fallback = find_shelter(G, index, src, start, ri.risk, ri.excluded, ri.rain_1h_mm, get_shelters(), s)
         if fallback is None:

@@ -33,14 +33,29 @@ def test_rain_interval_10min(sched, monkeypatch):
     assert next_run(sched) == NOW + timedelta(minutes=10)
 
 
-def test_failure_retries_in_30min(sched, monkeypatch):
-    # 계산 중 오류가 나도 스케줄러는 멈추지 않고 30분 뒤 다시 시도
+def test_failure_retries_in_3min(sched, monkeypatch):
+    # 계산 중 오류가 나도 스케줄러는 멈추지 않고 3분 뒤 다시 시도 (30분 동안 강우가 비지 않게)
     def broken():
         raise RuntimeError("기상청 API 응답 없음")
 
     monkeypatch.setattr(sch, "update_risk_cache", broken)
-    assert sch.run_update(sched, now=NOW) == 30
-    assert next_run(sched) == NOW + timedelta(minutes=30)
+    assert sch.run_update(sched, now=NOW) == 3
+    assert next_run(sched) == NOW + timedelta(minutes=3)
+
+
+def test_retry_interval_3min(sched, monkeypatch):
+    # 실시간 강우(서울시·방재 AWS)를 못 받았으면 update_risk_cache()가 3 을 돌려줌 → 3분 뒤
+    monkeypatch.setattr(sch, "update_risk_cache", lambda: 3)
+    assert sch.run_update(sched, now=NOW) == 3
+    assert next_run(sched) == NOW + timedelta(minutes=3)
+
+
+def test_late_run_is_not_skipped(sched, monkeypatch):
+    # 예약 시각보다 늦게 실행돼도 건너뛰지 않아야 다음 예약이 끊기지 않는다
+    monkeypatch.setattr(sch, "update_risk_cache", lambda: 30)
+    sch.run_update(sched, now=NOW)
+    job = sched.get_job(sch.JOB_ID)
+    assert job.misfire_grace_time is None and job.coalesce is True
 
 
 def test_unexpected_value_falls_back(sched, monkeypatch):

@@ -18,7 +18,6 @@ from app.config import Settings, settings
 
 KST = ZoneInfo("Asia/Seoul")
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
-TIMEOUT_S = 10.0
 
 
 class CollectorError(Exception):
@@ -38,7 +37,7 @@ def http_get(url: str, params: dict | None = None) -> str:
     오류 메시지에는 API 키가 들어가지 않도록 주소 대신 서버 이름만 남긴다."""
     host = httpx.URL(url).host
     try:
-        r = httpx.get(url, params=params, timeout=TIMEOUT_S)
+        r = httpx.get(url, params=params, timeout=settings.collector_timeout_s)
         r.raise_for_status()
     except httpx.HTTPStatusError as e:
         raise CollectorError(f"{host} 호출 실패: HTTP {e.response.status_code}") from None

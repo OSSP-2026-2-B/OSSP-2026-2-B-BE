@@ -44,6 +44,7 @@ warning_cache = WarningCache()
 def build_observations(snapshot: dict, warnings: list, s: Settings = settings) -> dict:
     rain = snapshot["rain"]
     r1h, r3h, r15m = rain["rain_1h_mm"], rain["rain_3h_mm"], rain["rain_15m_mm"]
+    assumed = bool(rain.get("assumed"))   # 관측이 아니라 가정 강우 → 강우 값·[추정] 배지는 보내지 않음
 
     badges = []
     if warnings:
@@ -53,20 +54,23 @@ def build_observations(snapshot: dict, warnings: list, s: Settings = settings) -
             "issued_at": w.issued_at.isoformat(),
         })
 
-    # 경보 기준을 충족하면 예보 기준은 당연히 충족하므로 더 높은 것 하나만
-    if flood_warning_met(r1h, r3h, s):
+    # 경보 기준을 충족하면 예보 기준은 당연히 충족하므로 더 높은 것 하나만 (가정 강우면 계산하지 않음)
+    if not assumed and flood_warning_met(r1h, r3h, s):
         badges.append(_estimated("침수경보 기준 충족", "1시간·3시간 강우"))
-    elif flood_forecast_override(r15m, r1h, s):
+    elif not assumed and flood_forecast_override(r15m, r1h, s):
         by_15m = r15m is not None and r15m >= s.o_h_15m_mm
         badges.append(_estimated("침수예보 기준 충족", "방재 AWS 15분 강우" if by_15m else "1시간 강우"))
 
     return {
         "updated_at": rain["updated_at"],
         "delayed": rain["delayed"],
-        "rain_1h_mm": r1h,
+        "rain_1h_mm": None if assumed else r1h,
         "rain_3h_mm": r3h,
         "rain_15m_mm": r15m,
         "forecast_1h_mm": None,  # 예보 수집기 없음
+        "source": rain.get("source"),              # seoul / aws / kma / previous / assumed
+        "source_label": rain.get("source_label"),  # 화면에 그대로 쓸 출처 문구
+        "assumed": assumed,
         "badges": badges,
     }
 

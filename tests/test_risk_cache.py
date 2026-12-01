@@ -1,5 +1,7 @@
-"""위험도 캐시: 가짜 수집기 + 작은 정적 데이터로 스냅샷 모양과 강우 지연 규칙을 확인"""
+"""위험도 캐시: 가짜 수집기 + 작은 정적 데이터로 스냅샷 모양과 강우 출처 순서를 확인"""
 
+import threading
+import time
 from datetime import datetime, timedelta
 
 import geopandas as gpd
@@ -80,7 +82,7 @@ def seoul(r1h, r3h=None, ago_min=0):
 def test_snapshot_none_before_first_update():
     cache = make(Fake(seoul=seoul(0)))
     assert cache.get_snapshot() is None
-    assert is_data_unavailable(None, NOW, S)
+    assert is_data_unavailable(None)
 
 
 def test_no_rain_normal_interval_and_zero_risk():
@@ -89,7 +91,8 @@ def test_no_rain_normal_interval_and_zero_risk():
     snap = cache.get_snapshot()
     assert snap["risk"] == {} and snap["excluded"] == set() and snap["reasons"] == {}
     assert snap["rain"]["delayed"] is False and snap["rain"]["source"] == "seoul"
-    assert not is_data_unavailable(snap, NOW, S)
+    assert snap["rain"]["source_label"] == "서울시 강우량계" and snap["rain"]["assumed"] is False
+    assert not is_data_unavailable(snap)
 
 
 def test_rain_risk_reasons_and_rain_interval():
@@ -147,15 +150,15 @@ def test_its_failure_keeps_previous_controls():
 
 def test_seoul_delayed_falls_back_to_kma():
     # 서울시 마지막 관측이 25분 전 → 초단기실황 RN1 대체, delayed
+    # (방재 AWS 도 실패) → 실시간 출처가 없으므로 다음 수집은 3분 뒤
     cache = make(Fake(seoul=seoul(10, ago_min=25), kma=KmaRain(60.0, NOW - timedelta(minutes=50))))
-    assert cache.update(NOW) == 10
+    assert cache.update(NOW) == 3
     snap = cache.get_snapshot()
     rain = snap["rain"]
-    assert rain["delayed"] is True and rain["source"] == "kma"
+    assert rain["delayed"] is True and rain["source"] == "kma" and rain["source_label"] == "기상청 초단기실황"
     assert rain["rain_1h_mm"] == 60.0 and rain["rain_3h_mm"] is None
     assert snap["risk"][1] == pytest.approx(0.85)
-    # 마지막 정상값은 25분 전 → 아직 이용 가능
-    assert not is_data_unavailable(snap, NOW, S)
+    assert not is_data_unavailable(snap)
 
 
 def test_seoul_20min_is_still_normal():
@@ -164,18 +167,19 @@ def test_seoul_20min_is_still_normal():
     assert cache.get_snapshot()["rain"]["source"] == "seoul"
 
 
-def test_stale_over_60min_is_unavailable():
-    fake = Fake(seoul=seoul(10), kma=KmaRain(12.0, NOW))
+def test_seoul_down_over_60min_keeps_using_kma():
+    # 예전 규칙은 서울시가 60분 넘게 끊기면 503 이었다 → 이제 초단기실황 값을 계속 쓴다
+    fake = Fake(seoul=seoul(10))
     cache = make(fake)
     cache.update(NOW)
     fake.seoul_v = None                                  # 이후 서울시 수집이 계속 실패
     later = NOW + timedelta(minutes=61)
+    fake.kma_v = KmaRain(12.0, later - timedelta(minutes=41))   # 정시 관측 (약 40분 뒤 올라옴)
     cache.update(later)
     snap = cache.get_snapshot()
-    assert snap["rain"]["source"] == "kma"
+    assert snap["rain"]["source"] == "kma" and snap["rain"]["rain_1h_mm"] == 12.0
     assert snap["rain"]["last_normal_at"] == NOW.isoformat()
-    assert is_data_unavailable(snap, later, S)
-    assert not is_data_unavailable(snap, NOW + timedelta(minutes=60), S)
+    assert not is_data_unavailable(snap)
 
 
 def test_all_rain_sources_fail_reuses_previous():
@@ -188,12 +192,18 @@ def test_all_rain_sources_fail_reuses_previous():
     assert rain["source"] == "previous" and rain["delayed"] is True and rain["rain_1h_mm"] == 40.0
 
 
-def test_no_data_at_all():
+def test_no_data_at_all_assumes_rain():
+    # 서버가 막 깨어났는데 모든 출처가 실패 → 0mm 가 아니라 가정 강우(50mm)로, 가정이라고 표시
     cache = make(Fake())
-    assert cache.update(NOW) == 30
+    assert cache.update(NOW) == 3
     snap = cache.get_snapshot()
-    assert snap["rain"]["source"] == "none" and snap["risk"] == {}
-    assert is_data_unavailable(snap, NOW, S)
+    rain = snap["rain"]
+    assert rain["source"] == "assumed" and rain["assumed"] is True and rain["delayed"] is True
+    assert rain["rain_1h_mm"] == S.rain_assumed_mm == 50.0 and rain["updated_at"] is None
+    assert rain["source_label"] == "실시간 강우 미확인 · 시간당 50mm 가정"
+    assert snap["risk"][1] == pytest.approx(0.85)       # 과거 침수 구간을 '고위험'으로 보고 피함
+    assert snap["excluded"] == set()                     # 72mm 미만 → 지하 통행 제외는 없음
+    assert not is_data_unavailable(snap)
 
 
 def test_old_aws_ignored_and_15m_override():
@@ -208,6 +218,153 @@ def test_old_aws_ignored_and_15m_override():
     assert snap["rain"]["rain_15m_mm"] is None and 1 not in snap["risk"]
 
 
+# ---------- 강우 출처 순서: 서울시 → 방재 AWS → 초단기실황·직전 값 → 가정 ----------
+def aws(r15m=0.0, r1h=None, ago_min=0):
+    return AwsRain(r15m, NOW - timedelta(minutes=ago_min), r1h)
+
+
+def test_aws_1h_when_seoul_fails():
+    cache = make(Fake(aws=aws(5.0, 30.0), kma=KmaRain(60.0, NOW - timedelta(minutes=50))))
+    assert cache.update(NOW) == 10                       # 실시간 출처 · 비 → 10분 주기
+    rain = cache.get_snapshot()["rain"]
+    assert rain["source"] == "aws" and rain["source_label"] == "기상청 방재 AWS"
+    assert rain["rain_1h_mm"] == 30.0 and rain["rain_3h_mm"] is None and rain["rain_15m_mm"] == 5.0
+    assert rain["delayed"] is False and rain["updated_at"] == NOW.isoformat()
+
+
+def test_aws_1h_when_seoul_stale_but_seoul_preferred_when_fresh():
+    cache = make(Fake(seoul=seoul(10, ago_min=25), aws=aws(0.0, 12.0)))
+    cache.update(NOW)
+    assert cache.get_snapshot()["rain"]["source"] == "aws"
+    cache = make(Fake(seoul=seoul(10), aws=aws(0.0, 12.0)))
+    cache.update(NOW)
+    rain = cache.get_snapshot()["rain"]
+    assert rain["source"] == "seoul" and rain["rain_1h_mm"] == 10.0
+
+
+def test_aws_without_fresh_1h_falls_through_to_kma():
+    kma = KmaRain(60.0, NOW - timedelta(minutes=50))
+    cache = make(Fake(aws=aws(5.0, None), kma=kma))      # RN-60m 없음 → 15분 값만 씀
+    cache.update(NOW)
+    rain = cache.get_snapshot()["rain"]
+    assert rain["source"] == "kma" and rain["rain_15m_mm"] == 5.0
+    cache = make(Fake(aws=aws(5.0, 30.0, ago_min=30), kma=kma))   # 30분 전 관측 → 쓰지 않음
+    cache.update(NOW)
+    rain = cache.get_snapshot()["rain"]
+    assert rain["source"] == "kma" and rain["rain_15m_mm"] is None
+
+
+def test_freshest_of_kma_and_previous():
+    fake = Fake(seoul=seoul(40))
+    cache = make(fake)
+    cache.update(NOW)                                    # 직전 관측: NOW 서울시 40mm
+    fake.seoul_v = None
+    fake.kma_v = KmaRain(10.0, NOW - timedelta(minutes=20))       # 직전 값보다 오래된 관측
+    cache.update(NOW + timedelta(minutes=30))
+    rain = cache.get_snapshot()["rain"]
+    assert rain["source"] == "previous" and rain["rain_1h_mm"] == 40.0
+    assert rain["source_label"] == "직전 관측값" and rain["updated_at"] == NOW.isoformat()
+    fake.kma_v = KmaRain(10.0, NOW + timedelta(minutes=10))       # 직전 값보다 최근 관측
+    cache.update(NOW + timedelta(minutes=33))
+    assert cache.get_snapshot()["rain"]["source"] == "kma"
+
+
+def test_old_values_are_not_used():
+    fake = Fake(seoul=seoul(40))
+    cache = make(fake)
+    cache.update(NOW)
+    fake.seoul_v = None
+    cache.update(NOW + timedelta(minutes=180))           # 직전 관측 180분 → 아직 씀
+    assert cache.get_snapshot()["rain"]["source"] == "previous"
+    cache.update(NOW + timedelta(minutes=181))           # 180분 넘음 → 가정
+    assert cache.get_snapshot()["rain"]["source"] == "assumed"
+    cache = make(Fake(kma=KmaRain(60.0, NOW - timedelta(minutes=121))))   # 초단기실황 120분 넘음
+    cache.update(NOW)
+    assert cache.get_snapshot()["rain"]["source"] == "assumed"
+
+
+def test_assumed_rain_is_not_reused_as_previous():
+    fake = Fake()
+    cache = make(fake)
+    cache.update(NOW)
+    cache.update(NOW + timedelta(minutes=3))
+    assert cache.get_snapshot()["rain"]["source"] == "assumed"   # 가정 값을 '직전 관측값'으로 쓰지 않음
+    fake.seoul_v = SeoulRain(0.0, 0.0, NOW + timedelta(minutes=6))
+    assert cache.update(NOW + timedelta(minutes=6)) == 30        # 서울시가 돌아오면 바로 평소대로
+    assert cache.get_snapshot()["rain"]["source"] == "seoul"
+
+
+def test_unexpected_collector_error_is_only_that_source_failing():
+    def broken(s, now):
+        raise ValueError("응답 모양이 바뀜")
+
+    collectors = Fake(aws=aws(0.0, 7.0)).collectors()
+    collectors.seoul = broken
+    cache = RiskCache(S, static_loader=static, collectors=collectors)
+    cache.update(NOW)                                    # 예외가 밖으로 나오지 않음
+    assert cache.get_snapshot()["rain"]["source"] == "aws"
+
+
+def test_sources_are_called_at_the_same_time():
+    # 출처마다 0.3초 걸려도 차례로 부르지 않으므로 한 번 갱신이 약 0.3초 (차례로면 1.2초)
+    def slow(value):
+        def f(*args, **kwargs):
+            time.sleep(0.3)
+            return value
+        return f
+
+    collectors = Collectors(seoul=slow(seoul(0)), kma=slow(KmaRain(0.0, NOW)), aws=slow(aws()),
+                            incident=slow([]))
+    cache = RiskCache(S, static_loader=static, collectors=collectors)
+    cache._get_static()
+    t0 = time.monotonic()
+    cache.update(NOW)
+    assert time.monotonic() - t0 < 0.9
+
+
+# ---------- ensure_snapshot: 서버가 막 깨어났을 때 요청 중 수집 ----------
+def counting_cache(delay=0.0):
+    calls = []
+
+    def seoul_fetch(s, now):
+        calls.append(now)
+        time.sleep(delay)
+        return seoul(0)
+
+    collectors = Fake().collectors()
+    collectors.seoul = seoul_fetch
+    return RiskCache(S, static_loader=static, collectors=collectors), calls
+
+
+def test_ensure_snapshot_collects_once_for_concurrent_requests():
+    cache, calls = counting_cache(delay=0.2)
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(cache.ensure_snapshot(NOW))) for _ in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(calls) == 1                               # 다섯 요청이 동시에 와도 한 번만 수집
+    assert len(results) == 5 and all(r is results[0] for r in results) and results[0] is not None
+
+
+def test_ensure_snapshot_refreshes_only_old_snapshot():
+    cache, calls = counting_cache()
+    cache.update(NOW)
+    assert cache.ensure_snapshot(NOW + timedelta(minutes=10)) is cache.get_snapshot()
+    assert len(calls) == 1                               # 35분 안 → 그대로
+    cache.ensure_snapshot(NOW + timedelta(minutes=36))   # 스케줄러가 멈춘 듯 오래됨 → 다시 수집
+    assert len(calls) == 2
+
+
+def test_ensure_snapshot_none_only_when_update_breaks():
+    def broken_static():
+        raise RuntimeError("segments.gpkg 를 읽을 수 없음")
+
+    cache = RiskCache(S, static_loader=broken_static, collectors=Fake(seoul=seoul(0)).collectors())
+    assert cache.ensure_snapshot(NOW) is None            # 예외 대신 None → API 는 503
+
+
 # ---------- build_risk_cache · rain_mm 시나리오 ----------
 def test_build_risk_cache_pure_function():
     snap = build_risk_cache(static(), scenario_rain(80), [], NOW, S, scenario=True)
@@ -215,7 +372,8 @@ def test_build_risk_cache_pure_function():
     assert snap["excluded"] == {2}                       # 80mm ≥ 72mm → 침수흔적 있는 지하보도
     assert snap["reasons"][2][-1] == RULE2_REASON
     assert snap["rain"] == {"rain_1h_mm": 80.0, "rain_3h_mm": None, "rain_15m_mm": None, "updated_at": None,
-                            "delayed": False, "source": "scenario", "last_normal_at": None}
+                            "delayed": False, "source": "scenario", "source_label": "시나리오 강우",
+                            "assumed": False, "last_normal_at": None}
     assert is_scenario(snap) and snap["computed_at"] == NOW.isoformat()
     assert not is_scenario(build_risk_cache(static(), scenario_rain(80), [], NOW, S))   # 기본은 실시간
 
@@ -315,4 +473,4 @@ def test_real_segments_with_fixtures():
     assert len(snap["risk"]) > 1000
     assert snap["excluded"]                              # 전면통제 지점 반경 30m
     assert all(sid in snap["reasons"] for sid in snap["excluded"])
-    assert not is_data_unavailable(snap, s=S)
+    assert snap["rain"]["source"] == "seoul" and not is_data_unavailable(snap)
