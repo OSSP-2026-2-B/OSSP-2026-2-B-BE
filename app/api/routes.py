@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.api.errors import ApiError
 from app.api.observations import build_observations, warning_cache
+from app.config import settings
 from risk import cache as risk_cache
 from risk.areas import segment_geoms
 from risk.layer import BBox, build_area_layer, build_layer, segment_lines
@@ -41,12 +42,16 @@ class RouteRequest(BaseModel):
 
 
 def current_snapshot() -> dict:
-    """최신 위험도 스냅샷. 강우 자료를 쓸 수 없으면 503.
+    """최신 위험도 스냅샷.
 
-    서버를 켠 직후 첫 갱신 전이거나, 서울시 10분 강우의 마지막 정상값이 60분을 넘으면
-    위험도를 믿을 수 없으므로 계산하지 않는다 (강우 0 으로 계산하면 위험한 길을 안전하다고 안내하게 됨).
+    강우는 출처 순서(서울시 → 방재 AWS → 초단기실황·직전 관측값 → 가정 50mm)로 항상 정해진다
+    (risk/cache.py). 스냅샷이 아직 없으면(서버가 막 깨어남) 그 자리에서 수집하고 기다린다 (보통 몇 초).
+    503 은 스냅샷을 만들 수 없을 때만: SCHEDULER_ENABLED=false(수집하지 않는 모드) 또는 서버 오류.
     """
-    snap = risk_cache.get_snapshot()
+    if settings.scheduler_enabled:
+        snap = risk_cache.ensure_snapshot()
+    else:
+        snap = risk_cache.get_snapshot()   # 수집을 끈 개발·시연 모드는 수집하지 않는다 (rain_mm 시나리오용)
     if risk_cache.is_data_unavailable(snap):
         raise ApiError(503, "DATA_UNAVAILABLE", "강우 자료를 받을 수 없습니다.")
     return snap
@@ -73,6 +78,8 @@ def risk_input(snap: dict) -> RiskInput:
         rain_1h_mm=snap["rain"]["rain_1h_mm"],
         updated_at=snap["rain"]["updated_at"],
         scenario=risk_cache.is_scenario(snap),
+        source_label=snap["rain"].get("source_label"),
+        assumed=bool(snap["rain"].get("assumed")),
     )
 
 

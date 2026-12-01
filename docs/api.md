@@ -1,4 +1,4 @@
-# API 명세 (v1.5)
+# API 명세 (v1.6)
 
 침수 위험 회피 보행 경로 서비스 백엔드 API 입니다. 필드가 바뀌면 이 문서를 먼저 수정하고 FE 에 알립니다.
 
@@ -18,7 +18,8 @@
 | 시간 | ISO 8601, 한국 시간 (`2026-11-13T15:50:00+09:00`) |
 | 응답 시간 | 모든 API 는 10초(FE axios timeout) 안에 응답합니다 |
 | 시범 지역 | 강남역 반경 1km. 출발·도착지는 이 안이어야 합니다 |
-| 갱신 주기 | 위험도와 강우는 서버가 평소 30분, 비가 올 때 10분마다 갱신합니다 |
+| 갱신 주기 | 위험도와 강우는 서버가 평소 30분, 비가 올 때 10분마다 갱신합니다 (실시간 강우를 못 받으면 3분) |
+| 강우 출처 | 서울시 10분 강우 → 방재 AWS 1시간 강우 → 초단기실황·직전 관측값 → 가정 50mm 순서로 정해 **항상 값이 있습니다** (v1.6). 출처는 `source_label` |
 
 **좌표 순서 (중요)**
 
@@ -89,7 +90,8 @@ const path = data.routes[0].geometry.coordinates.map(([lng, lat]) => ({ lat, lng
 
 ```json
 {
-  "rain": { "rain_1h_mm": 48.0, "updated_at": "2026-11-13T15:50:00+09:00", "scenario": false },
+  "rain": { "rain_1h_mm": 48.0, "updated_at": "2026-11-13T15:50:00+09:00", "scenario": false,
+            "source_label": "서울시 강우량계", "assumed": false },
   "routes": [
     {
       "mode": "shortest",
@@ -191,9 +193,11 @@ const path = data.routes[0].geometry.coordinates.map(([lng, lat]) => ({ lat, lng
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
-| `rain_1h_mm` | number | 경로 계산에 쓴 1시간 강우 (mm) |
-| `updated_at` | string \| null | 강우 관측 시각. `rain_mm` 시나리오면 `null` |
+| `rain_1h_mm` | number | 경로 계산에 쓴 1시간 강우 (mm). `assumed` 면 가정 값 50 |
+| `updated_at` | string \| null | 강우 관측 시각. `rain_mm` 시나리오나 `assumed` 면 `null` |
 | `scenario` | boolean | `rain_mm`·`closures` 가정으로 계산했으면 `true` → 화면에 "시나리오" 표시 |
+| `source_label` | string | 강우 출처 문구, 그대로 표시하면 됨: `서울시 강우량계` / `기상청 방재 AWS` / `기상청 초단기실황` / `직전 관측값` / `실시간 강우 미확인 · 시간당 50mm 가정` / `시나리오 강우` (v1.6) |
+| `assumed` | boolean | 모든 강우 출처가 실패해 가정 강우(50mm, 과거 침수 구간을 모두 피하는 값)로 계산했으면 `true` → "실시간 강우를 확인하지 못해 조심하는 쪽으로 안내" 같은 표시 권장 (v1.6) |
 
 **`routes[]`**
 
@@ -250,7 +254,8 @@ const path = data.routes[0].geometry.coordinates.map(([lng, lat]) => ({ lat, lng
 
 ```json
 {
-  "rain": { "rain_1h_mm": 80.0, "updated_at": null, "scenario": true },
+  "rain": { "rain_1h_mm": 80.0, "updated_at": null, "scenario": true,
+            "source_label": "시나리오 강우", "assumed": false },
   "routes": [],
   "unavoidable_danger_m": null,
   "risk_areas": { "type": "FeatureCollection", "features": [] },
@@ -300,7 +305,7 @@ const path = data.routes[0].geometry.coordinates.map(([lng, lat]) => ({ lat, lng
 | 400 | `OUT_OF_PILOT_AREA` | 출발지나 도착지가 시범 지역(강남역 반경 1km) 밖 |
 | 404 | `NO_ROUTE` | 경로도, 안내할 임시주거시설도 없음 (서버가 시설 자료를 읽지 못한 경우) |
 | 422 | `INVALID_REQUEST` | 요청 형식 오류 (필수 값 누락, 없는 모드, `rain_mm` 이 0~200 밖, `closures` 20개 초과 등) |
-| 503 | `DATA_UNAVAILABLE` | 강우 자료를 받을 수 없음 (서버를 켠 직후 몇 초, 또는 강우 관측이 60분 넘게 끊김). `rain_mm` 을 주면 발생하지 않음 |
+| 503 | `DATA_UNAVAILABLE` | 서버가 위험도를 계산할 수 없음. v1.6 부터 강우는 항상 정해지므로 서버 오류이거나 `SCHEDULER_ENABLED=false`(수집하지 않는 개발·시연 모드)일 때만. `rain_mm` 을 주면 발생하지 않음 |
 
 ---
 
@@ -417,7 +422,7 @@ GET /api/risk-layer?bbox=127.020,37.492,127.035,37.505&shape=area
 | HTTP | code | 상황 |
 | --- | --- | --- |
 | 422 | `INVALID_REQUEST` | `bbox` 형식 오류 (숫자 4개가 아니거나 최소값 ≥ 최대값), `rain_mm`·`closures` 형식 오류 |
-| 503 | `DATA_UNAVAILABLE` | 강우 자료를 받을 수 없음. `rain_mm` 을 주면 발생하지 않음 |
+| 503 | `DATA_UNAVAILABLE` | 서버가 위험도를 계산할 수 없음 (`/api/route` 와 같음). `rain_mm` 을 주면 발생하지 않음 |
 
 ---
 
@@ -435,6 +440,9 @@ GET /api/risk-layer?bbox=127.020,37.492,127.035,37.505&shape=area
   "rain_3h_mm": 85.5,
   "rain_15m_mm": 21.5,
   "forecast_1h_mm": null,
+  "source": "seoul",
+  "source_label": "서울시 강우량계",
+  "assumed": false,
   "badges": [
     { "kind": "confirmed", "label": "호우경보", "source": "기상청 기상특보", "issued_at": "2026-11-13T12:50:00+09:00" },
     { "kind": "estimated", "label": "침수예보 기준 충족", "source": "방재 AWS 15분 강우", "issued_at": null }
@@ -444,12 +452,15 @@ GET /api/risk-layer?bbox=127.020,37.492,127.035,37.505&shape=area
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
-| `updated_at` | string | 강우 관측 시각 |
-| `delayed` | boolean | 서울시 강우 자료가 늦어 기상청 자료로 대체 중이면 `true` → 화면에 "갱신 지연" 표시 |
-| `rain_1h_mm` | number | 최근 1시간 강우 (mm) |
+| `updated_at` | string \| null | 강우 관측 시각. `assumed` 면 `null` |
+| `delayed` | boolean | 실시간 자료(서울시·방재 AWS)가 아닌 값(초단기실황·직전 관측값·가정)이면 `true` → 화면에 "갱신 지연" 표시 |
+| `rain_1h_mm` | number \| null | 최근 1시간 강우 (mm). `assumed` 면 관측값이 없으므로 `null` |
 | `rain_3h_mm` | number \| null | 최근 3시간 강우 (mm). 자료가 없으면 `null` |
 | `rain_15m_mm` | number \| null | 최근 15분 강우 (mm). 자료가 없으면 `null` |
 | `forecast_1h_mm` | null | 예상 강우. 현재 제공하지 않음 (항상 `null`) |
+| `source` | string | 강우 출처 `seoul` / `aws` / `kma` / `previous` / `assumed` (v1.6) |
+| `source_label` | string | 화면에 그대로 쓸 출처 문구 (`/api/route` 의 `rain.source_label` 과 같음, v1.6) |
+| `assumed` | boolean | 모든 출처가 실패해 관측값이 없으면 `true`. 이때 강우 숫자 대신 `source_label`("실시간 강우 미확인 · 시간당 50mm 가정")을 표시하고 `[추정]` 배지는 오지 않음 (v1.6) |
 | `badges` | object[] | 상태 바 배지. 해당 사항이 없으면 `[]` |
 
 **`badges[]`**
@@ -475,7 +486,7 @@ GET /api/risk-layer?bbox=127.020,37.492,127.035,37.505&shape=area
 
 | HTTP | code | 상황 |
 | --- | --- | --- |
-| 503 | `DATA_UNAVAILABLE` | 강우 자료를 받을 수 없음 |
+| 503 | `DATA_UNAVAILABLE` | 서버 오류 또는 `SCHEDULER_ENABLED=false` 모드 (v1.6 부터 강우 수집 실패로는 나지 않음) |
 
 ---
 
@@ -536,7 +547,7 @@ GET /api/risk-layer?bbox=127.020,37.492,127.035,37.505&shape=area
 | 404 | `NOT_FOUND` | 없는 주소로 요청 | (개발 오류) |
 | 405 | `METHOD_NOT_ALLOWED` | 허용되지 않는 요청 방식 | (개발 오류) |
 | 422 | `INVALID_REQUEST` | 요청 형식 오류 | (개발 오류) |
-| 503 | `DATA_UNAVAILABLE` | 강우 자료를 받을 수 없음 | "강우 정보를 불러오는 중입니다. 잠시 후 다시 시도해 주세요" |
+| 503 | `DATA_UNAVAILABLE` | 서버가 위험도를 계산할 수 없음 (v1.6 부터 서버 오류일 때만) | "잠시 후 다시 시도해 주세요" |
 
 ---
 
@@ -578,3 +589,4 @@ GET /api/risk-layer?bbox=127.020,37.492,127.035,37.505&shape=area
 - v1.4 (11/24): `route_grade` 가 '주의' 구간도 봄 ('주의' 구간을 100m 이상 지나면 `주의`). `routes[].caution_length_m`, 최상위 `unavoidable_danger_m`(피할 수 없는 위험 거리) 추가 (기존 필드는 그대로)
 - v1.5 (11/30): 위험도에 저지대(L) 반영. 응답 형식은 그대로이고, 이유 태그 `저지대 (주변보다 3m·1.5m 이상 낮음)` 추가 (1시간 55mm 초과일 때). 40·60mm 시연 경로·거리·등급은 그대로, 72mm 이상에서 값이 달라짐 (`docs/lowland.md` 7장)
 - v1.5.1 (12/01): 출발·도착·임시주거시설 지점을 지하 통로 안 교차점 대신 50m 안의 가장 가까운 지상 교차점에 붙이고, 출발지가 통행 제외 구간 안이면 가장 가까운 출구까지 먼저 나감 (팀 논의 13번). 응답 형식은 그대로. 72mm 이상에서 지하 통로 위 출발·도착지도 경로가 나오고, 출발지를 `closures` 로 막아도 경로가 나옴 (도착지를 막으면 그대로 임시주거시설 안내)
+- v1.6 (12/01): 강우를 못 정해 503 이 나는 경우를 없앰. 서울시 10분 강우 → 방재 AWS 1시간 강우(새로) → 초단기실황·직전 관측값 중 최근 것 → 가정 50mm 순서. 서버가 막 깨어나 스냅샷이 없으면 요청 중 수집하고 기다림(보통 몇 초). `/api/route` 의 `rain` 과 `/api/observations` 에 `source_label`·`assumed`, `/api/observations` 에 `source` 추가. 가정이면 `/api/observations` 의 `rain_1h_mm`·`updated_at` 이 `null`. 시나리오(`rain_mm`) 결과는 그대로

@@ -91,9 +91,16 @@ class Settings(BaseSettings):
     its_bbox_radius_m: float = 1300.0              # 돌발 통제 지점 조회 범위 (그래프 수집 반경)
     kma_warning_region: str = "L1100100"           # 기상특보 구역: 서울동남권 (강남·서초)  
      
-    # ---- 강우 지연 규칙 ----
-    rain_delay_fallback_min: int = 20   # 서울시 10분 관측이 이 시간 넘게 없으면 초단기실황 대체
-    rain_stale_min: int = 60            # 마지막 정상값이 이 시간을 넘으면 /route 503 DATA_UNAVAILABLE
+    # ---- 강우 출처 순서 (docs/risk_cache.md '강우를 정하는 순서') ----
+    # 서울시 10분 → 방재 AWS 1시간 → 초단기실황·직전 관측값 중 최근 것 → 가정. 어떤 경우에도 강우 값이 있다.
+    rain_delay_fallback_min: int = 20   # 서울시·방재 AWS 관측이 이 시간 안이면 실시간 자료로 쓴다
+    rain_kma_valid_min: int = 120       # 초단기실황: 정시 관측이 약 40분 뒤 올라와 관측 시각이 최대 100분 전
+    rain_previous_max_min: int = 180    # 직전 관측값을 다시 쓸 수 있는 한도 (관측 시각 기준)
+    # 모든 출처 실패 시 가정 강우. H 포화(risk_h_b 50) → 과거 침수 구간을 모두 '고위험'으로 보고 피함
+    rain_assumed_mm: float = 50.0
+    # 요청 때 스냅샷이 이보다 오래되면 그 자리에서 다시 수집 (스케줄러가 멈췄을 때 대비)
+    snapshot_max_age_min: int = 35
+    collector_timeout_s: float = 5.0    # 수집기 API 한 번 호출 제한 시간 (출처들은 동시에 부른다)
 
     # ---- 위험도 캐시 ----
     segments_path: str = "data/segments.gpkg"
@@ -109,6 +116,7 @@ class Settings(BaseSettings):
     # ---- 수집 주기 ----
     collect_interval_normal_min: int = 30
     collect_interval_rain_min: int = 10
+    collect_interval_retry_min: int = 3    # 실시간 출처(서울시·방재 AWS)를 못 썼거나 갱신 실패 시
     scheduler_enabled: bool = True
     rain_detect_mm_per_h: float = 3.0      # 서울시 돌발강우 감지 기준
 

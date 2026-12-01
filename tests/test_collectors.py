@@ -113,6 +113,33 @@ def test_aws_15m_max_of_stations():
         aws_rain.parse(read_fixture(aws_rain.FIXTURE), ["402"])
 
 
+# 2026-12-01 실제 응답(help=1)을 줄인 것: 설명 줄 뒤 열 이름 줄, 지점마다 한 줄 (RE 결측 -99.9)
+AWS_LIVE_1201 = read_fixture("aws_min_live_20261201.txt")
+
+
+def test_aws_1h_from_live_format():
+    rain = aws_rain.parse(AWS_LIVE_1201, ["400", "401"])
+    assert (rain.rain_15m_mm, rain.rain_1h_mm) == (0.0, 0.0)
+    assert rain.observed_at == datetime(2026, 12, 1, 23, 48, tzinfo=KST)
+
+
+def test_aws_1h_max_of_stations():
+    rain = aws_rain.parse(read_fixture(aws_rain.FIXTURE), ["400", "401"])
+    assert rain.rain_1h_mm == 48.5                       # 400 48.5 · 401 46.0 중 큰 값
+    rain = aws_rain.fetch(S, now=NOW)                    # fixture 모드도 1시간 값을 넘김
+    assert rain.rain_1h_mm == 48.5 and rain.observed_at == NOW
+
+
+def test_aws_1h_missing_is_none_or_other_station():
+    no_column = "#  YYMMDDHHMI STN RN-15m\n202612012348 400 0.5\n"
+    rain = aws_rain.parse(no_column, ["400"])
+    assert rain.rain_15m_mm == 0.5 and rain.rain_1h_mm is None
+    one_missing = AWS_LIVE_1201.replace("0.0    0.0    0.0    0.0   58.9", "0.0  -99.9    0.0    0.0   58.9")
+    one_missing = one_missing.replace("0.0    0.0    0.0    0.0   44.0", "0.0    3.0    0.0    0.0   44.0")
+    assert aws_rain.parse(one_missing, ["400", "401"]).rain_1h_mm == 3.0
+    assert aws_rain.parse(one_missing, ["400"]).rain_1h_mm is None
+
+
 # ---------- ITS 통제 지점 ----------
 def test_its_only_full_block_or_sinkhole_in_bbox():
     pts = its_control.parse(read_fixture(its_control.FIXTURE), its_control.pilot_bbox(S))

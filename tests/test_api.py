@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import risk.cache
+from app.config import settings
 from app.main import app
 from collectors.common import now_kst
 
@@ -19,13 +20,16 @@ def fake_snapshot(rain_1h_mm=0.0, ago_min=0, risk=None, excluded=()):
     return {
         "risk": risk or {}, "excluded": set(excluded), "reasons": {},
         "rain": {"rain_1h_mm": rain_1h_mm, "rain_3h_mm": None, "rain_15m_mm": None, "updated_at": t,
-                 "delayed": False, "source": "seoul", "last_normal_at": t},
+                 "delayed": False, "source": "seoul", "source_label": "서울시 강우량계", "assumed": False,
+                 "last_normal_at": t},
         "control_points": [], "computed_at": t,
     }
 
 
 def use_snapshot(monkeypatch, snap):
+    """API 가 읽는 스냅샷을 바꿔 끼운다. ensure_snapshot 이 None 이면 요청 중 수집까지 실패한 경우"""
     monkeypatch.setattr(risk.cache, "get_snapshot", lambda: snap)
+    monkeypatch.setattr(risk.cache, "ensure_snapshot", lambda: snap)
 
 
 @pytest.fixture(autouse=True)
@@ -60,24 +64,48 @@ def test_route_uses_snapshot_rain(monkeypatch):
     snap = fake_snapshot(rain_1h_mm=30.0)
     use_snapshot(monkeypatch, snap)
     body = client.post("/api/route", json={"start": START, "end": END}).json()
-    assert body["rain"] == {"rain_1h_mm": 30.0, "updated_at": snap["rain"]["updated_at"], "scenario": False}
+    assert body["rain"] == {"rain_1h_mm": 30.0, "updated_at": snap["rain"]["updated_at"], "scenario": False,
+                            "source_label": "서울시 강우량계", "assumed": False}
     assert body["routes"][0]["walk_speed_mps"] == 0.9  # 20mm 이상 → 폭우 보행 속도
 
 
-@pytest.mark.parametrize("ago_min, status", [(59, 200), (61, 503)])
-def test_route_503_when_rain_stale(monkeypatch, ago_min, status):
-    use_snapshot(monkeypatch, fake_snapshot(ago_min=ago_min))
+def test_route_with_assumed_rain_still_200(monkeypatch):
+    # 모든 강우 출처가 실패해도 가정 강우(50mm)로 경로를 주고, 가정이라는 것을 알린다
+    snap = fake_snapshot(rain_1h_mm=50.0)
+    snap["rain"].update(updated_at=None, delayed=True, source="assumed", assumed=True,
+                        source_label="실시간 강우 미확인 · 시간당 50mm 가정")
+    use_snapshot(monkeypatch, snap)
     res = client.post("/api/route", json={"start": START, "end": END})
-    assert res.status_code == status
-    if status == 503:
-        assert res.json()["error"]["code"] == "DATA_UNAVAILABLE"
+    assert res.status_code == 200
+    assert res.json()["rain"] == {"rain_1h_mm": 50.0, "updated_at": None, "scenario": False,
+                                  "source_label": "실시간 강우 미확인 · 시간당 50mm 가정", "assumed": True}
 
 
-def test_route_503_before_first_update(monkeypatch):
-    use_snapshot(monkeypatch, None)  # 서버를 켠 직후, 첫 갱신 전
+def test_route_waits_for_on_demand_snapshot(monkeypatch):
+    # 서버가 막 깨어나 아직 스냅샷이 없어도(get_snapshot None) 요청 중 수집한 스냅샷으로 답한다
+    monkeypatch.setattr(risk.cache, "get_snapshot", lambda: None)
+    monkeypatch.setattr(risk.cache, "ensure_snapshot", lambda: fake_snapshot(rain_1h_mm=30.0))
+    res = client.post("/api/route", json={"start": START, "end": END})
+    assert res.status_code == 200 and res.json()["rain"]["rain_1h_mm"] == 30.0
+
+
+def test_route_503_only_when_no_snapshot_can_be_made(monkeypatch):
+    use_snapshot(monkeypatch, None)  # 요청 중 수집까지 실패 (정적 데이터를 못 읽는 등 서버 오류)
     res = client.post("/api/route", json={"start": START, "end": END})
     assert res.status_code == 503
     assert res.json() == {"error": {"code": "DATA_UNAVAILABLE", "message": "강우 자료를 받을 수 없습니다."}}
+
+
+def test_scheduler_disabled_does_not_collect(monkeypatch):
+    # SCHEDULER_ENABLED=false(수집하지 않는 개발·시연 모드)에서는 요청 중 수집도 하지 않는다 → 실시간 요청 503
+    def must_not_collect():
+        raise AssertionError("수집하면 안 됨")
+
+    monkeypatch.setattr(settings, "scheduler_enabled", False)
+    monkeypatch.setattr(risk.cache, "get_snapshot", lambda: None)
+    monkeypatch.setattr(risk.cache, "ensure_snapshot", must_not_collect)
+    assert client.post("/api/route", json={"start": START, "end": END}).status_code == 503
+    assert client.post("/api/route", json={"start": START, "end": END, "rain_mm": 40}).status_code == 200
 
 
 def test_out_of_area_reported_before_503(monkeypatch):
@@ -126,7 +154,8 @@ def test_route_rain_mm_works_without_live_data(monkeypatch):
     res = client.post("/api/route", json={"start": START, "end": END, "rain_mm": 60})
     assert res.status_code == 200
     body = res.json()
-    assert body["rain"] == {"rain_1h_mm": 60.0, "updated_at": None, "scenario": True}
+    assert body["rain"] == {"rain_1h_mm": 60.0, "updated_at": None, "scenario": True,
+                            "source_label": "시나리오 강우", "assumed": False}
     shortest, balanced = body["routes"]
     assert shortest["walk_speed_mps"] == 0.9            # 시나리오 강우로 보행 속도도 바뀜
     assert shortest["hazards"]                          # 60mm → 침수흔적 구간 고위험
@@ -233,7 +262,8 @@ def test_route_closures_only_use_live_rain(monkeypatch):
     mid = middle_of_route()
     body = client.post("/api/route", json={"start": START, "end": END,
                                            "closures": [{"lat": mid["lat"], "lng": mid["lng"]}]}).json()
-    assert body["rain"] == {"rain_1h_mm": 30.0, "updated_at": snap["rain"]["updated_at"], "scenario": True}
+    assert body["rain"] == {"rain_1h_mm": 30.0, "updated_at": snap["rain"]["updated_at"], "scenario": True,
+                            "source_label": "서울시 강우량계", "assumed": False}
 
 
 def test_route_closures_only_still_needs_live_data(monkeypatch):

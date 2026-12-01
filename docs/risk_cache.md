@@ -5,15 +5,18 @@
 ## 흐름
 
 ```
-스케줄러 (collectors/scheduler.py, 평소 30분 / 강우 시 10분)
+스케줄러 (collectors/scheduler.py, 평소 30분 / 강우 시 10분 / 실시간 강우를 못 받았거나 실패하면 3분)
   └─ risk.cache.update_risk_cache() -> int
-       ├─ collectors.seoul_rain   서울시 10분 강우 → 1h·3h       (기본 소스)
-       ├─ collectors.kma_ultra    초단기실황 RN1 → 1h             (서울시 20분 넘게 없을 때 대체)
-       ├─ collectors.aws_rain     방재 AWS RN-15m → 15m           (O_H 침수예보 조건)
-       ├─ collectors.seoul_incident 서울시 돌발 전면통제·땅꺼짐 지점 (통행 제외 규칙 1)
+       ├─ 네 수집기를 동시에 부른다 (한 번 호출 제한 5초, collector_timeout_s)
+       │   ├─ collectors.seoul_rain   서울시 10분 강우 → 1h·3h         (1순위)
+       │   ├─ collectors.aws_rain     방재 AWS RN-60m → 1h, RN-15m → 15m (2순위 1h · O_H 15분 조건)
+       │   ├─ collectors.kma_ultra    초단기실황 RN1 → 1h               (3순위)
+       │   └─ collectors.seoul_incident 서울시 돌발 전면통제·땅꺼짐 지점 (통행 제외 규칙 1)
+       ├─ 강우를 정하는 순서 (아래) → 강우 값이 없는 경우는 없음
        └─ build_risk_cache(정적, 강우, 통제 지점) → 스냅샷 교체
 API (app/api/routes.py)
-  ├─ 시나리오 없음: risk.cache.get_snapshot() / is_data_unavailable(snapshot)  (True 면 503 DATA_UNAVAILABLE)
+  ├─ 시나리오 없음: risk.cache.ensure_snapshot()  스냅샷이 없거나(서버가 막 깨어남) 35분보다 오래됐으면
+  │                그 자리에서 수집하고 기다림. 503 은 그래도 만들 수 없을 때만 (서버 오류)
   ├─ rain_mm 있음: risk.cache.build_scenario(rain_mm, closures)  (요청마다 계산, 캐시는 그대로, 503 검사 없음)
   ├─ closures 만:  503 검사 후 build_scenario(closures=..., base_rain=실시간 rain)
   ├─ POST /api/route       스냅샷의 risk·excluded·reasons·rain → routing.service.plan_routes
@@ -27,7 +30,7 @@ API (app/api/routes.py)
 
 | | 실서비스 `RiskCache.update()` | 시연 `RiskCache.scenario(rain_mm, closures, base_rain)` |
 | --- | --- | --- |
-| 강우 | 수집기 (서울시 → 초단기실황 → 이전 값) | `rain_mm` 이 있으면 `scenario_rain(rain_mm)`: 1h = rain_mm, 3h·15m = None, `source: "scenario"`. 없으면 `base_rain`(실시간 스냅샷의 rain) 그대로 |
+| 강우 | 수집기 (서울시 → 방재 AWS → 초단기실황·직전 값 → 가정, 아래 '강우를 정하는 순서') | `rain_mm` 이 있으면 `scenario_rain(rain_mm)`: 1h = rain_mm, 3h·15m = None, `source: "scenario"`. 없으면 `base_rain`(실시간 스냅샷의 rain) 그대로 |
 | 통제 지점 | 서울시 돌발 정보 수집 (실패 시 직전 목록) | 마지막으로 수집한 실제 통제 + `closures`(종류 `시나리오` → 이유 태그 `도로 통제 (시나리오)`) |
 | `scenario` | `False` | `True` |
 | 결과 | 캐시 교체 → `get_snapshot()` | 돌려주기만 함 (캐시 그대로) |
@@ -45,23 +48,41 @@ API (app/api/routes.py)
 | `risk` | `{segment_id: 위험도}`. 0 인 구간 생략 → `find_route(risk=...)` 에 그대로 |
 | `excluded` | 통행 제외 `segment_id` 집합 (규칙 1 ∪ 규칙 2) → `find_route(excluded=...)` |
 | `reasons` | `{segment_id: [이유 태그]}` — 위험도 > 0 또는 통행 제외 구간만. 예) `["침수흔적 2회 (2011·2022)", "도로 통제 (전면통제)"]` |
-| `rain` | `rain_1h_mm`, `rain_3h_mm`(모르면 null), `rain_15m_mm`(모르면 null), `updated_at`, `delayed`, + `source`(seoul/kma/previous/none, 시나리오는 scenario), `last_normal_at`(마지막 서울시 정상 관측) |
+| `rain` | `rain_1h_mm`, `rain_3h_mm`(모르면 null), `rain_15m_mm`(모르면 null), `updated_at`(관측 시각, 가정·시나리오면 null), `delayed`, `source`(seoul/aws/kma/previous/assumed, 시나리오는 scenario), `source_label`(화면 문구), `assumed`(가정 강우면 true), `last_normal_at`(마지막 서울시 정상 관측) |
 | `control_points` | 규칙 1 통제 지점 `[{lng, lat, kind, message}]` (시나리오면 `closures` 도 `kind: "시나리오"` 로 포함) |
 | `computed_at` | 계산 시각 |
 | `scenario` | 가정(`rain_mm`·`closures`)이 들어간 시연 계산이면 `true`. 실시간 스냅샷은 `false` |
 
-첫 갱신 전에는 `None`.
+첫 갱신 전에는 `None`. API 는 `get_snapshot()` 대신 `ensure_snapshot()` 을 읽는다: 스냅샷이 없거나
+`snapshot_max_age_min`(35분)보다 오래됐으면 그 자리에서 수집해 돌려준다. 동시에 들어온 요청·스케줄러 갱신은
+한 번만 수집하고 나머지는 그 결과를 기다린다. `SCHEDULER_ENABLED=false` 면 수집하지 않는다 (시나리오 전용 모드).
 
-## 강우 지연 규칙
+## 강우를 정하는 순서 (v1.6, 2026-12-01)
 
-1. 서울시 10분 관측이 20분 이내 → 그대로 사용 (`delayed: false`)
-2. 20분 넘게 없음 → 초단기실황 RN1 대체, `delayed: true`. 3시간 강우는 알 수 없어 `null`
-   (규칙 2 는 1시간 72mm 조건만 판단)
-3. 대체도 실패 → 직전 스냅샷의 강우 재사용 (`source: previous`)
-4. 마지막 서울시 정상 관측이 60분 초과 → `is_data_unavailable()` True → `/api/route` 503 `DATA_UNAVAILABLE`
+목표: **강우 값을 못 정하는 경우가 없게.** 예전에는 서울시 관측이 60분 넘게 끊기거나 서버가 막 깨어난 직후
+503 `DATA_UNAVAILABLE` 이었다 (초단기실황 값이 있어도 503, 한 번 실패하면 다음 수집까지 30분).
 
+| 순서 | 출처 | 쓰는 조건 | `source` | `delayed` |
+| --- | --- | --- | --- | --- |
+| 1 | 서울시 10분 강우 (서초구청·강남구청 중 큰 값) | 관측 20분 이내 | `seoul` | false |
+| 2 | 방재 AWS `RN-60m` (강남 400·서초 401 중 큰 값) | 관측 20분 이내, 값이 있음 | `aws` | false |
+| 3 | 초단기실황 RN1 / 직전 관측값 중 **관측 시각이 최근인 것** | 초단기실황 120분·직전 값 180분 이내 | `kma` / `previous` | true |
+| 4 | 가정 강우 `rain_assumed_mm` = 50mm | 위가 모두 없음 | `assumed` | true |
+
+- 1·2·3 은 서로 다른 기관(서울시 열린데이터광장, 기상청 API허브, 공공데이터포털)이라 함께 실패하는 일은 드물다.
+  방재 AWS 는 이미 15분 강우 때문에 받던 응답의 `RN-60m` 열을 쓴다 (2026-12-01 live 확인, 관측 1~2분 전).
+- 2·3·4 는 3시간 강우를 모른다 → 통행 제외 규칙 2 는 1시간 72mm 조건만 판단 (시나리오와 같음).
+- 초단기실황은 정시 관측이 약 40분 뒤 올라와 관측 시각이 최대 약 100분 전이므로 한도를 120분으로 둔다.
+- 4 의 50mm 는 침수흔적(H) 위험도가 최대가 되는 강우(`risk_h_b`) → 과거 침수 구간을 모두 '고위험'으로 보고 피한다.
+  저지대(55mm부터)·지하 통행 제외(72mm)는 켜지지 않는다. 0mm 로 계산하면 위험한 길을 안전하다고 안내하므로
+  (11-06 결정 '정적 요인만으로 R=0 계산 금지') 모를 때는 조심하는 쪽으로 둔다. 가정 값은 '직전 관측값'으로 다시 쓰지 않는다.
+- 3·4 이면 다음 수집을 `collect_interval_retry_min`(3분) 뒤로 당긴다. 갱신 중 오류가 나도 3분 뒤 다시 시도한다.
+  스케줄러 예약이 늦게 실행돼도 건너뛰지 않는다 (`misfire_grace_time=None`, 건너뛰면 다음 예약이 끊김).
+- 수집기 안의 예상 못 한 오류도 그 출처의 실패로만 본다 (다른 출처로 넘어감).
 - 방재 AWS 15분 값이 실패하거나 20분보다 오래되면 `null` (1시간 55mm 조건은 계속 동작).
 - 통제 정보 수집 실패 시 직전 통제 목록을 유지 (통제 누락이 더 위험하므로).
+- 화면: `/api/observations`·`/api/route` 의 `source_label` 을 그대로 쓰면 된다. 가정이면 `/api/observations` 의
+  `rain_1h_mm`·`updated_at` 은 `null`(관측값처럼 보이지 않게), `/api/route` 의 `rain.rain_1h_mm` 은 계산에 쓴 50.
 
 ## 수집기 모드
 
@@ -70,7 +91,7 @@ API (app/api/routes.py)
 - `fixture` (기본): `collectors/fixtures/` 의 샘플 응답 사용. 키 없이 로컬 개발·테스트·CI.
   샘플의 관측 시각은 "지금"으로 옮겨서 돌려준다. 샘플 값: 1h 49.5mm / 3h 85.5mm / 15분 21.5mm /
   강남역 사거리 전면통제 1건. (`seoul_incident.xml`).
-- `live`: 실제 API 호출. 키가 없으면 해당 수집기는 실패로 처리되어 위 지연 규칙을 따른다.
+- `live`: 실제 API 호출. 키가 없으면 해당 수집기는 실패로 처리되어 위 강우를 정하는 순서를 따른다.
 
 ## live 점검 결과 (2026-11-11, `COLLECTOR_MODE=live`)
 
